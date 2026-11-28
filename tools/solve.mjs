@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Finds, for every level, a way to bring the apple to the hedgehog with all three stars, and writes the ways to
+// Finds, for every hand-made level (HAND in levels.js, numbered through the chapters), a way to bring the apple to the hedgehog with all three stars, and writes the ways to
 // public/solutions.js (the tests replay them; `?bot` in the browser plays them).
 //
-//   node tools/solve.mjs            every level
+//   node tools/solve.mjs            every hand-made level
 //   node tools/solve.mjs 3 7        only these (numbers from 1); the others keep their solutions
 //   node tools/solve.mjs --path 3   the apple's way in level 3 under its solution, a point every 0.1 s
 //
@@ -13,7 +13,9 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Game, act, normalize, DT } from '../public/core.js';
-import { LEVELS } from '../public/levels.js';
+import { HAND } from '../public/hand.js';
+
+const LEVELS = HAND.flat();   // the hand-made levels: the built ones carry their way (tools/gen.mjs)
 
 export const JITTER = 0.1;
 const LIMIT = 14;          // seconds a try may take
@@ -57,6 +59,7 @@ function universe(level) {
   L.buds.forEach((_, i) => u.push('b' + i));
   if (L.bubbles.length) u.push('pop');
   L.blowers.forEach((_, i) => u.push('puff' + i, 'puff' + i, 'puff' + i));
+  if (L.flip) u.push('flip', 'flip');
   return u;
 }
 const tidy = (s) => s.map(([t, m]) => [Math.round(t * 100) / 100, m]).sort((a, b) => a[0] - b[0]);

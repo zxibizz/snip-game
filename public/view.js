@@ -3,7 +3,7 @@
 // Lengths in the layout are CSS px; the canvas transform carries the density. The garden behind the field is one
 // cached layer per chapter and size; the apple and the star are sprites. The background has nothing round and
 // glowing in it: everything that looks like that in this game can be picked up.
-import { W, H, APPLE_R, STAR_R, BUBBLE_R, PUFF_TIME, PUFF_RANGE, CUT_FADE } from './core.js';
+import { W, H, APPLE_R, STAR_R, BUBBLE_R, BURROW_R, PUFF_TIME, CUT_FADE } from './core.js';
 
 const TAU = Math.PI * 2;
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -13,8 +13,11 @@ export const THEMES = [
   { sky: ['#c8f0e0', '#8fd6b8'], far: '#7cc7a4', near: '#5bb38b', ground: '#4a9d76', ink: '#1f4a3a', bar: '#8fd6b8' },
   { sky: ['#ffe2b8', '#f7a98f'], far: '#ee9a86', near: '#d97f78', ground: '#b9646a', ink: '#5a2a3a', bar: '#f7b79a' },
   { sky: ['#3b4f8f', '#1c2759'], far: '#2a3a78', near: '#22306a', ground: '#1a2554', ink: '#0d1433', bar: '#2a3a78' },
+  { sky: ['#e3d3fa', '#b095e0'], far: '#a183d6', near: '#8a69c4', ground: '#6f50a8', ink: '#35235c', bar: '#b9a2e3' },
+  { sky: ['#d6efff', '#93c9f5'], far: '#84bbee', near: '#6ba4de', ground: '#4f88c6', ink: '#1f3f66', bar: '#a3d2f7' },
 ];
 const VINE = '#cdeb6e', VINE_EDGE = '#2f5d2a';
+const BURROWS = [['#ffb347', '#a85a00'], ['#5fe0d0', '#0f7a70'], ['#ff8fc7', '#a02868']];   // rim and edge of each pair
 const SNAP = 0.16;   // seconds a caught apple takes to the mouth
 // The hedgehog tries for an apple that comes close: it leans to it inside REACH, and when the apple gets away
 // (GONE farther than it came) it lunges, bites the air (LUNGE s) and is sad about it (SULK s).
@@ -129,7 +132,7 @@ export function createView() {
   // u: px per unit of the field; (bx, by): the field's top-left on the screen
   const L = { w: 0, h: 0, u: 30, bx: 0, by: 0 };
   let layer = null, key = '', apple = null, star = null, T = THEMES[0];
-  let parts = [], rings = [], trail = [], squash = [], hogAt = 0, lastGot = -9, eaten = null;
+  let parts = [], rings = [], trail = [], squash = [], flipAt = -9, hogAt = 0, lastGot = -9, eaten = null;
   // near: the closest the apple came on this pass (0: it is not near); miss: the try that failed
   let near = 0, miss = null, missed = false;
 
@@ -190,7 +193,7 @@ export function createView() {
   const X = (x) => L.bx + x * L.u, Y = (y) => L.by + y * L.u;
   const toWorld = (px, py) => [(px - L.bx) / L.u, (py - L.by) / L.u];
 
-  function clear() { parts = []; rings = []; trail = []; squash = []; lastGot = -9; eaten = null; near = 0; miss = null; missed = false; }
+  function clear() { parts = []; rings = []; trail = []; squash = []; flipAt = -9; lastGot = -9; eaten = null; near = 0; miss = null; missed = false; }
   function burst(x, y, n, colors, speed, life, size, grav = 9) {
     for (let i = 0; i < n; i++) {
       const a = Math.random() * TAU, v = speed * (0.4 + Math.random() * 0.6);
@@ -205,6 +208,8 @@ export function createView() {
     else if (e.type === 'bubble') rings.push({ x: e.x, y: e.y, at: time, col: '#dff6ff', r: 1.2 });
     else if (e.type === 'grab') rings.push({ x: e.x, y: e.y, at: time, col: '#ffb3d1', r: game.buds[e.i].r });
     else if (e.type === 'bounce') squash[e.i] = time;
+    else if (e.type === 'burrow') { rings.push({ x: e.x, y: e.y, at: time, col: '#fff', r: 1.1 }, { x: e.tx, y: e.ty, at: time, col: '#fff', r: 1.4 }); burst(e.tx, e.ty, 8, ['#fff', '#ffe9a8'], 4, 0.4, 0.1, 0); }
+    else if (e.type === 'flip') { flipAt = time; rings.push({ x: e.x, y: e.y, at: time, col: '#fff', r: 1.3 }); }
     else if (e.type === 'puff') {
       const b = game.blowers[e.i];
       for (let i = 0; i < 9; i++) {
@@ -252,6 +257,31 @@ export function createView() {
       ctx.strokeStyle = 'rgba(255, 127, 176, .85)'; ctx.lineWidth = 0.07 * u; ctx.setLineDash([0.28 * u, 0.24 * u]); ctx.lineDashOffset = -time * 0.5 * u;
       ctx.beginPath(); ctx.arc(X(b.x), Y(b.y), b.r * u, 0, TAU); ctx.stroke();
       ctx.setLineDash([]);
+    }
+    // burrows: a dark hole in a rim of its pair's colour, a slow swirl in it
+    G.burrows.forEach((pair, i) => {
+      const [rim, edge] = BURROWS[i % BURROWS.length], r = BURROW_R * 1.15 * u;
+      for (const h of pair) {
+        const x = X(h.x), y = Y(h.y);
+        ctx.fillStyle = rim; ctx.strokeStyle = edge; ctx.lineWidth = 0.07 * u;
+        ctx.beginPath(); ctx.arc(x, y, r * 1.22, 0, TAU); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#241a2e';
+        ctx.beginPath(); ctx.arc(x, y, r * 0.9, 0, TAU); ctx.fill();
+        ctx.strokeStyle = rim; ctx.globalAlpha = 0.55; ctx.lineWidth = 0.06 * u; ctx.lineCap = 'round';
+        for (let k = 0; k < 3; k++) { const a0 = time * 1.6 + (k * TAU) / 3; ctx.beginPath(); ctx.arc(x, y, r * (0.3 + k * 0.2), a0, a0 + 1.9); ctx.stroke(); }
+        ctx.globalAlpha = 1;
+      }
+    });
+    // the weathercock: a round sign with an arrow showing which way things fall now
+    if (G.flip) {
+      const x = X(G.flip.x), y = Y(G.flip.y), k = clamp01((time - flipAt) / 0.3), turn = (game.down > 0 ? 0 : Math.PI) + (1 - ease(k)) * Math.PI;
+      ctx.fillStyle = '#fff6d8'; ctx.strokeStyle = '#8a5a12'; ctx.lineWidth = 0.08 * u;
+      ctx.beginPath(); ctx.arc(x, y, 0.72 * u, 0, TAU); ctx.fill(); ctx.stroke();
+      ctx.save(); ctx.translate(x, y); ctx.rotate(turn);
+      ctx.fillStyle = game.down > 0 ? '#3f8fe0' : '#f0703a'; ctx.strokeStyle = '#27364a'; ctx.lineWidth = 0.06 * u;
+      ctx.beginPath(); ctx.moveTo(0, 0.5 * u); ctx.lineTo(-0.4 * u, 0.02 * u); ctx.lineTo(-0.15 * u, 0.02 * u); ctx.lineTo(-0.15 * u, -0.48 * u); ctx.lineTo(0.15 * u, -0.48 * u); ctx.lineTo(0.15 * u, 0.02 * u); ctx.lineTo(0.4 * u, 0.02 * u);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.restore();
     }
     // thorns: a bramble with spikes on both sides
     for (const s of G.thorns) {
@@ -439,8 +469,8 @@ export function createView() {
       ctx.beginPath(); ctx.moveTo(X(mx - (nx / n) * 1.5), Y(my - (ny / n) * 1.5)); ctx.lineTo(x, y); ctx.stroke();
       hand(ctx, x, y, u, true);
       ctx.globalAlpha = 1;
-    } else if (hint === 'pop' || hint === 'puff') {
-      const p = hint === 'pop' ? game.apple : game.blowers[0];
+    } else if (hint === 'pop' || hint === 'puff' || hint === 'flip') {
+      const p = hint === 'pop' ? game.apple : hint === 'flip' ? game.level.flip : game.blowers[0];
       if (!p) return;
       const down = k > 0.45 && k < 0.7;
       if (down) { ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 0.09 * u; ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), (0.5 + (k - 0.45) * 3) * u, 0, TAU); ctx.stroke(); }

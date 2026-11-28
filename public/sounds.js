@@ -21,6 +21,9 @@ export const sfx = {
   pop() { burst({ type: 'bandpass', f0: 1800, q: 1.5, vol: 0.2, dur: 0.05 }); note(900, { type: 'sine', vol: 0.08, dur: 0.06, to: 300 }); haptic(8); },
   puff() { burst({ type: 'bandpass', f0: 700, f1: 1600, q: 0.6, vol: 0.16, a: 0.03, dur: 0.28 }); },
   grab() { note(392, { type: 'triangle', vol: 0.12, dur: 0.12, to: 587, lp: 2400 }); },
+  // through a burrow: down one hole, out of the other
+  burrow() { note(520, { type: 'sine', vol: 0.12, dur: 0.12, to: 180 }); note(260, { type: 'sine', vol: 0.12, dur: 0.16, to: 700, delay: 0.1 }); },
+  flip() { note(392, { type: 'triangle', vol: 0.13, dur: 0.1, lp: 2400 }); note(587, { type: 'triangle', vol: 0.13, dur: 0.14, delay: 0.08, lp: 2400 }); haptic(10); },
   bounce() { note(180, { type: 'sine', vol: 0.2, dur: 0.2, to: 420 }); knock(0.5, { f: 220 }); },
   near() { note(880, { type: 'sine', vol: 0.05, dur: 0.1, to: 1100 }); },
   // the hedgehog bit the air: teeth, then a small sad sigh

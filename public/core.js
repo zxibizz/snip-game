@@ -12,7 +12,11 @@
 // - bubbles: the apple inside one floats up until the bubble is tapped;
 // - blowers: a tap makes a puff of wind that pushes the apple along the blower's direction;
 // - stars: three, picked up by touching; some stay only for a few seconds;
-// - mushrooms: the apple bounces off them; thorns: the apple is lost on them.
+// - mushrooms: the apple bounces off them; thorns: the apple is lost on them;
+// - burrows: two holes, the apple that falls into one flies out of the other as fast as it went in, and the
+//   vines on it let go;
+// - the weathercock: a tap turns the pull of the earth over — the apple falls up (and a bubble sinks) until the
+//   next tap.
 // The apple is also lost when it leaves the field.
 export const W = 10, H = 17;
 export const DT = 1 / 120;
@@ -28,6 +32,8 @@ const BOUNCE = 0.92, BOUNCE_MIN = 8.5, PAD = 0.14;   // a mushroom gives back mo
 const LINK = 0.36;                // a vine's link, units
 const FADE = 0.7;                 // seconds a cut vine is still seen
 const OUT = 2;                    // how far off the field the apple is lost
+export const BURROW_R = 0.62;     // the apple's middle this near a burrow goes through
+const FLIP_WAIT = 0.25;           // seconds between two turns of the weathercock
 const rad = (deg) => (deg * Math.PI) / 180;
 
 // the nearest point of the segment a–b to p, as its share 0..1 of the way
@@ -70,6 +76,9 @@ export function normalize(level) {
     blowers: (level.blowers || []).map(([x, y, deg = 0]) => ({ x, y, a: rad(deg), dx: Math.cos(rad(deg)), dy: Math.sin(rad(deg)) })),
     shrooms: (level.shrooms || []).map(seg),
     thorns: (level.thorns || []).map(seg),
+    // each burrow is a pair of holes: [x1, y1, x2, y2]
+    burrows: (level.burrows || []).map(([x1, y1, x2, y2]) => [{ x: x1, y: y1 }, { x: x2, y: y2 }]),
+    flip: level.flip ? { x: level.flip[0], y: level.flip[1] } : null,
   };
 }
 
@@ -89,12 +98,12 @@ class Rope {
 }
 
 // a hanging piece of vine: Verlet points under gravity, held at the first point, the last one, or both
-function swing(c, rest, firstX, firstY, lastX, lastY) {
+function swing(c, rest, firstX, firstY, lastX, lastY, down = 1) {
   const { xs, ys, pxs, pys } = c, n = xs.length - 1;
   for (let i = 0; i <= n; i++) {
     const vx = (xs[i] - pxs[i]) * 0.985, vy = (ys[i] - pys[i]) * 0.985;
     pxs[i] = xs[i]; pys[i] = ys[i];
-    xs[i] += vx; ys[i] += vy + G * DT * DT;
+    xs[i] += vx; ys[i] += vy + G * down * DT * DT;
   }
   for (let it = 0; it < 6; it++) {
     if (firstX !== null) { xs[0] = firstX; ys[0] = firstY; }
@@ -128,6 +137,9 @@ export class Game {
     this.stars = L.stars.map((s) => ({ ...s, got: false, gone: false }));
     this.bubbles = L.bubbles.map((b) => ({ ...b, got: false }));
     this.blowers = L.blowers.map((b) => ({ ...b, puff: 0 }));
+    this.down = 1;         // which way things fall: 1 down, −1 up (the weathercock)
+    this.flipWait = 0;
+    this.hole = null;      // the hole the apple has just come out of, until it is clear of it
     this.got = 0;
     this.moves = 0;        // what the player did: cuts, pops and puffs
     this.events = [];
@@ -186,18 +198,31 @@ export class Game {
     return true;
   }
 
-  // A tap at (x, y): the bubble around the apple, or a blower; returns 'pop', 'puff' or null. reach: how far from
+  flip() {
+    if (!this.level.flip || this.flipWait > 0 || this.over) return false;
+    this.down = -this.down;
+    this.flipWait = FLIP_WAIT;
+    this.moves++;
+    this.events.push({ type: 'flip', x: this.level.flip.x, y: this.level.flip.y, down: this.down });
+    return true;
+  }
+
+  // A tap at (x, y): the bubble around the apple, a blower or the weathercock; returns 'pop', 'puff', 'flip' or null. reach: how far from
   // the thing the finger may land — a moving bubble is hard to hit, so the page gives a tap more room than a touch
   // that has only just come down.
   tap(x, y, reach = 1) {
     if (this.over) return null;
     const a = this.apple;
     if (a.bubble && Math.hypot(x - a.x, y - a.y) <= BUBBLE_R + reach && this.pop()) return 'pop';
-    let best = -1, near = 0.4 + reach;
+    // of the weathercock and the blowers in reach, the one nearest to the finger
+    let best = -2, near = Infinity;
+    const f = this.level.flip, fd = f ? Math.hypot(x - f.x, y - f.y) : Infinity;
+    if (fd <= 0.7 + reach && this.flipWait <= 0) { best = -1; near = fd; }
     for (let i = 0; i < this.blowers.length; i++) {
       const b = this.blowers[i], d = Math.hypot(x - b.x, y - b.y);
-      if (d <= near && b.puff <= 0) { best = i; near = d; }
+      if (d <= 0.4 + reach && d < near && b.puff <= 0) { best = i; near = d; }
     }
+    if (best === -1) return this.flip() ? 'flip' : null;
     return best >= 0 && this.puff(best) ? 'puff' : null;
   }
 
@@ -213,7 +238,8 @@ export class Game {
     const a = this.apple, L = this.level;
     if (this.state !== 'won') {
       // the apple: gravity or the bubble's lift, wind, then the vines hold it
-      let ax = 0, ay = a.bubble ? -BUOY : G;
+      if (this.flipWait > 0) this.flipWait -= DT;
+      let ax = 0, ay = (a.bubble ? -BUOY : G) * this.down;
       for (const b of this.blowers) {
         if (b.puff <= 0) continue;
         b.puff -= DT;
@@ -274,6 +300,20 @@ export class Game {
       this.ropes.push(new Rope('b' + i, b, Math.max(d, 0.8), a, this.visual));
       this.events.push({ type: 'grab', x: b.x, y: b.y, i });
     }
+    if (this.hole && Math.hypot(a.x - this.hole.x, a.y - this.hole.y) > BURROW_R + 0.15) this.hole = null;
+    for (const pair of L.burrows) {
+      for (let k = 0; k < 2 && !this.hole; k++) {
+        const from = pair[k], to = pair[1 - k];
+        if (Math.hypot(a.x - from.x, a.y - from.y) >= BURROW_R) continue;
+        // out of the other hole at the same speed; the vines stay behind
+        const mx = to.x - from.x, my = to.y - from.y;
+        this.letGo();
+        for (const c of this.cutRopes) if (c.hold === 'apple') c.hold = 'free';   // a cut piece still on the apple falls where it is
+        a.x += mx; a.y += my; a.px += mx; a.py += my;
+        this.hole = to;
+        this.events.push({ type: 'burrow', x: from.x, y: from.y, tx: to.x, ty: to.y });
+      }
+    }
     for (const s of L.thorns) {
       const k = along(a.x, a.y, s.x0, s.y0, s.x1, s.y1);
       if (Math.hypot(a.x - (s.x0 + (s.x1 - s.x0) * k), a.y - (s.y0 + (s.y1 - s.y0) * k)) < APPLE_R + 0.12) return this.end('lost', 'thorn');
@@ -285,18 +325,20 @@ export class Game {
   end(state, why) {
     this.state = state; this.why = why; this.endAt = this.t;
     this.events.push({ type: state === 'won' ? 'eat' : why, x: this.apple.x, y: this.apple.y });
-    if (state === 'won') {
-      // the vines still on an eaten apple let go of it and hang from their pegs
-      for (const r of this.ropes) if (r.nodes) this.cutRopes.push({ ...r.nodes, rest: r.len / r.n, hold: 'peg', x: r.x, y: r.y, age: 0 });
-      this.ropes = [];
-    }
+    if (state === 'won') this.letGo();   // the vines still on an eaten apple
+  }
+
+  // every vine lets go of the apple and hangs from its peg
+  letGo() {
+    for (const r of this.ropes) if (r.nodes) this.cutRopes.push({ ...r.nodes, rest: r.len / r.n, hold: 'peg', x: r.x, y: r.y, age: 0 });
+    this.ropes = [];
   }
 
   // the picture of the vines: links hanging between the peg and the apple, and the cut pieces
   sway() {
     const a = this.apple;
     for (const r of this.ropes) {
-      swing(r.nodes, r.len / r.n, r.x, r.y, a.x, a.y);
+      swing(r.nodes, r.len / r.n, r.x, r.y, a.x, a.y, this.down);
       // a vine pulled tight is a straight line: the links are drawn to it as the slack runs out
       const k = (Math.hypot(a.x - r.x, a.y - r.y) / r.len - 0.8) / 0.18;
       if (k <= 0) continue;
@@ -308,25 +350,27 @@ export class Game {
     }
     for (const c of this.cutRopes) {
       c.age += DT;
-      if (c.hold === 'peg') swing(c, c.rest, c.x, c.y, null, null);
-      else if (this.state === 'won') swing(c, c.rest, null, null, null, null);   // the apple is eaten: the piece falls
-      else swing(c, c.rest, null, null, a.x, a.y);
+      if (c.hold === 'peg') swing(c, c.rest, c.x, c.y, null, null, this.down);
+      else if (c.hold === 'free' || this.state === 'won') swing(c, c.rest, null, null, null, null, this.down);   // nothing holds it: the piece falls
+      else swing(c, c.rest, null, null, a.x, a.y, this.down);
     }
     if (this.cutRopes.length && this.cutRopes[0].age > FADE) this.cutRopes = this.cutRopes.filter((c) => c.age <= FADE);
   }
 }
 export const CUT_FADE = FADE;
 
-// What can be done now, for the solver and the bot: ids of the vines, 'pop', 'puff<n>'.
+// What can be done now, for the solver and the bot: ids of the vines, 'pop', 'puff<n>', 'flip'.
 export function movesOf(g) {
   if (g.over) return [];
   const m = g.ropes.map((r) => r.id);
   if (g.apple.bubble) m.push('pop');
   g.blowers.forEach((b, i) => { if (b.puff <= 0) m.push('puff' + i); });
+  if (g.level.flip && g.flipWait <= 0) m.push('flip');
   return m;
 }
 export function act(g, move) {
   if (move === 'pop') return g.pop();
+  if (move === 'flip') return g.flip();
   if (move.startsWith('puff')) return g.puff(Number(move.slice(4)));
   return g.cut(move);
 }

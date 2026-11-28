@@ -16,16 +16,27 @@ import { addIcons, icon } from './kit/icons.js';
 import { $, on, langSheet, settingsSheet, anySheetOpen, versionLabel } from './kit/ui.js';
 import { perfStrip } from './kit/perf.js';
 import { Game, act } from './core.js';
-import { LEVELS, MENU, CHAPTER, NEED, chapterOf } from './levels.js';
-import { SOLUTIONS } from './solutions.js';
+import { LEVELS, WAYS, MENU, CHAPTER, NEED, chapterOf } from './levels.js';
 import { createView, THEMES } from './view.js';
 import { sfx } from './sounds.js';
 
 addIcons();
-const SET_KEY = 'snip.settings', SAVE_KEY = 'snip.save';
+const SET_KEY = 'snip.settings', SAVE_KEY = 'snip.progress', OLD_KEY = 'snip.save';   // OLD_KEY: versions 0.1.x, read once
 const settings = loadSettings(SET_KEY, { vol: 0.6, music: 0.4, haptic: true });
 // stars: the best result of each level, −1 until it is done; at: the level the play button opens
-const progress = { stars: [], at: 0, ...load(SAVE_KEY, 1, {}) };
+// open: chapters opened by an older version's rules, which stay open
+const progress = { stars: [], at: 0, open: [], ...(load(SAVE_KEY, 1, null) || moved(load(OLD_KEY, 1, null)) || {}) };
+// A save from the versions with three chapters of 8 levels: each level keeps its stars at its new number, and a
+// chapter that was open then (12 and 30 stars) stays open. It lives under its own key, which this version never
+// writes: a page of the old version still open somewhere cannot write over the new save.
+function moved(old) {
+  if (!old || !Array.isArray(old.stars)) return null;
+  const stars = [], to = (i) => Math.floor(i / 8) * CHAPTER + (i % 8);
+  old.stars.forEach((n, i) => { if (typeof n === 'number' && n >= 0 && i < 24) stars[to(i)] = n; });
+  for (let i = 0; i < stars.length; i++) if (stars[i] === undefined) stars[i] = -1;
+  const sum = stars.reduce((n, v) => n + Math.max(0, v), 0);
+  return { stars, at: Math.min(LEVELS.length - 1, to(Math.min(23, old.at | 0))), open: [1, 2].filter((ch) => sum >= [0, 12, 30][ch]) };
+}
 const saveSettings = () => save(SET_KEY, settings);
 const saveProgress = () => save(SAVE_KEY, progress);
 initAudio(settings);
@@ -38,7 +49,8 @@ const TOUCH_REACH = 0.1, TAP_REACH = 1.1;   // units around a bubble or a blower
 
 const starsOf = (i) => progress.stars[i] ?? -1;
 const total = () => LEVELS.reduce((n, _, i) => n + Math.max(0, starsOf(i)), 0);
-const chapterOpen = (ch) => query.has('all') || total() >= (NEED[ch] ?? 0);
+// a chapter opens for the stars collected, and stays open once something in it is done
+const chapterOpen = (ch) => query.has('all') || total() >= (NEED[ch] ?? 0) || progress.open.includes(ch) || LEVELS.some((_, i) => chapterOf(i) === ch && starsOf(i) >= 0);
 const levelOpen = (i) => chapterOpen(chapterOf(i)) && (query.has('all') || i % CHAPTER === 0 || starsOf(i - 1) >= 0);
 // the first open level that is not done yet, or the last one played
 function nextLevel() {
@@ -93,7 +105,7 @@ function finish() {
 }
 // ?bot: the level's solution, move by move
 function botMoves() {
-  const s = SOLUTIONS[index] || [];
+  const s = WAYS[index] || [];
   while (botAt < s.length && s[botAt][0] <= game.t + 1e-9) act(game, s[botAt++][1]);
 }
 const hintOf = () => {

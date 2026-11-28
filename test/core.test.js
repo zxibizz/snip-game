@@ -2,9 +2,9 @@
 // three stars by the solution in solutions.js, with room for a late or early finger.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Game, W, H, DT, G, APPLE_R, replay, movesOf, segDist } from '../public/core.js';
-import { LEVELS, MENU, CHAPTER, NEED, chapterOf } from '../public/levels.js';
-import { SOLUTIONS } from '../public/solutions.js';
+import { Game, W, H, DT, G, act, replay, movesOf, segDist } from '../public/core.js';
+import { LEVELS, WAYS, HAND, MENU, CHAPTER, NEED, chapterOf } from '../public/levels.js';
+import { GEN } from '../public/levels-gen.js';
 import { play, slack, JITTER } from '../tools/solve.mjs';
 
 const run = (g, seconds) => { for (let i = 0; i < Math.round(seconds / DT); i++) g.step(); return g; };
@@ -36,7 +36,7 @@ test('a vine keeps its length through a swing, and the swing dies down slowly', 
 });
 
 test('the same moves at the same moments end the same way, with or without the picture', () => {
-  const script = SOLUTIONS[3];
+  const script = WAYS[3];
   const a = replay(LEVELS[3], script), b = replay(LEVELS[3], script, { visual: true });
   assert.deepEqual([a.state, a.got, a.t, a.apple.x, a.apple.y], [b.state, b.got, b.t, b.apple.x, b.apple.y]);
 });
@@ -106,6 +106,10 @@ test('a blower pushes the apple along its direction, only in front of it, and re
   run(g, 0.4);
   assert.ok(g.apple.x > 5.5, `pushed to ${g.apple.x}`);
   assert.equal(g.tap(2, 5), 'puff');
+  // a weathercock beside a blower: the tap goes to the nearer one
+  const near = new Game({ ...base, blowers: [[2, 8, 0]], flip: [3.6, 8] });
+  assert.equal(near.tap(2.6, 8, 1.1), 'puff');
+  assert.equal(near.tap(3.2, 8, 1.1), 'flip');
   const h = new Game(level);
   h.puff(1);
   run(h, 0.4);
@@ -134,14 +138,59 @@ test('thorns lose the apple; a star with a time limit is gone after it', () => {
   assert.equal(g.cut('r0'), false);
 });
 
+test('a burrow sends the apple out of its other hole at the same speed, and the vines stay behind', () => {
+  const g = new Game({ ...base, goal: [2, 15], burrows: [[5, 9, 8, 3]] });
+  g.cut('r0');
+  run(g, 0.6);
+  const vy = (g.apple.y - g.apple.py) / DT;
+  run(g, 0.1);
+  assert.ok(types(g).includes('burrow'));
+  assert.ok(Math.abs(g.apple.x - 8) < 0.01 && g.apple.y > 3 && g.apple.y < 5.5, `out at ${g.apple.x}, ${g.apple.y}`);
+  assert.ok((g.apple.y - g.apple.py) / DT > vy, 'it keeps falling as fast');
+  run(g, 0.3);
+  assert.equal(types(g).filter((t) => t === 'burrow').length, 1, 'it does not go back in on its way out');
+  const h = new Game({ ...base, apple: [8, 3], goal: [2, 15.9], burrows: [[5, 6, 3, 9]] });
+  run(h, 0.75);
+  assert.ok(types(h).includes('burrow') && h.ropes.length === 0 && h.apple.x < 4, 'a swinging apple leaves its vine at the hole');
+  // a piece of a vine cut just before the hole does not go through with the apple
+  const v = new Game({ ...base, goal: [2, 15.9], burrows: [[5, 6.2, 8, 12]] });
+  v.cut('r0');
+  run(v, 0.3);
+  assert.ok(types(v).includes('burrow') && v.cutRopes.length === 2);
+  for (const c of v.cutRopes) for (const y of c.ys) assert.ok(y < 8, `a piece of the cut vine is at ${y}`);
+});
+
+test('the weathercock turns the fall over: the apple falls up, a bubble sinks; it rests a moment between turns', () => {
+  const level = { ...base, goal: [9, 15], flip: [8.5, 8], bubbles: [[5, 11]] };
+  const g = new Game(level);
+  assert.equal(g.tap(8.5, 8.3), 'flip');
+  assert.equal(g.flip(), false, 'it is still turning');
+  run(g, 1.5);
+  assert.ok(Math.abs(g.apple.y - 1) < 0.1 && g.apple.x === 5, `it hangs above its peg, at ${g.apple.y}`);
+  assert.deepEqual(movesOf(g), ['r0', 'flip']);
+  g.cut('r0');
+  run(g, 0.2);
+  assert.ok(g.apple.y < 0.8, 'cut, it falls up');
+  const b = new Game(level);
+  b.cut('r0');
+  run(b, 1.6);
+  assert.equal(b.apple.bubble, true);
+  b.flip();
+  const y = b.apple.y;
+  run(b, 1);
+  assert.ok(b.apple.y > y + 1, 'the bubble sinks');
+  assert.equal(new Game(base).flip(), false, 'no weathercock, no turn');
+});
+
 test('levels: three stars each, everything inside the field, the hedgehog whole on the screen', () => {
-  assert.ok(LEVELS.length >= 24 && LEVELS.length % CHAPTER === 0);
+  assert.equal(LEVELS.length, HAND.length * CHAPTER, 'every chapter is full');
+  assert.equal(WAYS.length, LEVELS.length);
   LEVELS.forEach((level, i) => {
     const g = new Game(level, { visual: false }), L = g.level, n = `level ${i + 1}`;
     assert.equal(L.stars.length, 3, n);
     assert.ok(L.goal.x >= 1.7 && L.goal.x <= W - 1.5 && L.goal.y >= 2.5 && L.goal.y <= H - 2, `${n}: the hedgehog`);
-    for (const p of [L.apple, ...L.stars, ...L.ropes, ...L.buds, ...L.bubbles, ...L.blowers, ...L.shrooms, ...L.thorns]) {
-      assert.ok(p.x >= 0.5 && p.x <= W - 0.5 && p.y >= 1 && p.y <= H - 1.5, `${n}: ${JSON.stringify(p)} is off the field`);
+    for (const p of [L.apple, ...L.stars, ...L.ropes, ...L.buds, ...L.bubbles, ...L.blowers, ...L.shrooms, ...L.thorns, ...L.burrows.flat(), ...(L.flip ? [L.flip] : [])]) {
+      assert.ok(p.x >= 0.5 && p.x <= W - 0.5 && p.y >= 1 && p.y <= H - 1, `${n}: ${JSON.stringify(p)} is off the field`);
     }
     for (const s of L.stars) for (const q of L.stars) assert.ok(s === q || Math.hypot(s.x - q.x, s.y - q.y) > 1, `${n}: stars on top of each other`);
     for (const r of L.ropes) assert.ok(r.len >= Math.hypot(L.apple.x - r.x, L.apple.y - r.y) - 1e-9, `${n}: a vine shorter than the way to the apple`);
@@ -152,22 +201,48 @@ test('levels: three stars each, everything inside the field, the hedgehog whole 
 
 test('levels: nothing is won by waiting, and the apple rests until the first move', () => {
   LEVELS.forEach((level, i) => {
-    const g = replay(level, [], { limit: 12 });
+    const g = replay(level, [], { limit: 14 });
     assert.notEqual(g.state, 'won', `level ${i + 1} wins by itself`);
   });
 });
 
-test('levels: the solution of each brings all three stars, and a finger 0.1 s early or late often still does', () => {
-  assert.equal(SOLUTIONS.length, LEVELS.length);
+test('levels: the way of each brings all three stars, and a finger 0.1 s early or late often still does', () => {
   LEVELS.forEach((level, i) => {
-    const s = SOLUTIONS[i], v = play(level, s);
+    const s = WAYS[i], v = play(level, s);
     assert.ok(v.full, `level ${i + 1}: ${JSON.stringify(s)} gives ${v.stars} stars, won ${v.won}`);
     assert.ok(v.time < 12, `level ${i + 1} takes ${v.time} s`);
-    assert.ok(s.length <= 5, `level ${i + 1} needs ${s.length} moves`);
+    assert.ok(s.length >= 1 && s.length <= 5, `level ${i + 1} needs ${s.length} moves`);
     const k = slack(level, s);
-    // the first levels of the game forgive more
-    assert.ok(k >= (i < CHAPTER ? 0.75 : 0.4), `level ${i + 1}: only ${k * 100}% of the tries within ${JITTER} s make it`);
+    // the first chapter forgives more, its hand-made levels most of all
+    const least = i < HAND[0].length ? 0.75 : chapterOf(i) === 0 ? 0.7 : 0.4;
+    assert.ok(k >= least, `level ${i + 1}: only ${k * 100}% of the tries within ${JITTER} s make it`);
   });
+});
+
+test('built levels: the apple stays on the screen on its way, every move of the way is needed, moves are not on top of each other', () => {
+  let n = 0;
+  HAND.forEach((hand, c) => {
+    n += hand.length;
+    for (const { way, ...level } of GEN[c].slice(0, CHAPTER - hand.length)) {
+      n++;
+      const g = new Game(level, { visual: false });
+      let i = 0;
+      while (!g.over && g.t < 14) {
+        while (i < way.length && way[i][0] <= g.t + 1e-9) act(g, way[i++][1]);
+        g.step();
+        assert.ok(g.apple.x > 0.4 && g.apple.x < W - 0.4 && g.apple.y > 0.9 && g.apple.y < H - 0.6, `level ${n}: the apple leaves the screen at ${g.t.toFixed(2)} s`);
+      }
+      assert.equal(g.state, 'won', `level ${n}`);
+      for (let k = 0; k < way.length; k++) {
+        assert.ok(!play(level, way.filter((_, q) => q !== k)).full, `level ${n}: move ${k + 1} is not needed`);
+        if (k) assert.ok(way[k][0] - way[k - 1][0] >= 0.35, `level ${n}: moves ${k} and ${k + 1} are too close`);
+      }
+      const goal = g.level.goal;
+      assert.ok(Math.hypot(goal.x - g.level.apple.x, goal.y - g.level.apple.y) >= 4, `level ${n}: the hedgehog sits by the apple`);
+    }
+    assert.ok(GEN[c].length >= CHAPTER - hand.length, `chapter ${c + 1} has too few built levels`);
+  });
+  assert.equal(n, LEVELS.length);
 });
 
 test('chapters: each opens with two thirds of the stars before it at most', () => {
@@ -176,4 +251,5 @@ test('chapters: each opens with two thirds of the stars before it at most', () =
     assert.equal(chapterOf(ch * CHAPTER), ch);
   }
   assert.equal(NEED[0], 0);
+  assert.equal(NEED.length, HAND.length);
 });

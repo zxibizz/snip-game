@@ -4,16 +4,21 @@ Cut the vines, feed the hedgehog: no ads, works offline.
 
 A physics puzzle for the family: an apple hangs on vines, a hedgehog waits for it. A swipe cuts a vine; the apple
 swings, falls, floats and bounces, and has to reach the hedgehog — with the three stars of the level, if you can.
-24 levels in three chapters, each bringing something new:
+120 levels in five chapters of 24, each bringing something new:
 
-- the garden (1–8): vines, a loose vine, a bud that throws a vine when the apple comes near, bubbles (tap to pop),
+- the garden (1–24): vines, a loose vine, a bud that throws a vine when the apple comes near, bubbles (tap to pop),
   thorns;
-- the evening (9–16): blowers (tap for a puff of wind), stars that stay only a few seconds;
-- the night (17–24): mushrooms that bounce the apple, and everything together.
+- the evening (25–48): blowers (tap for a puff of wind), stars that stay only a few seconds;
+- the night (49–72): mushrooms that bounce the apple;
+- the dusk (73–96): burrows — in at one hole, out of the other at the same speed, the vines stay behind;
+- the sky (97–120): the weathercock — a tap turns the pull of the earth over, the apple falls up and a bubble
+  sinks, until the next tap.
 
-Levels open one after another inside a chapter; a chapter opens for the stars collected so far (12 and 30). A lost
-apple starts the level again by itself, the button in the corner does it at once. The first level of a new thing
-shows a hand making the move; there are no words in a level.
+A chapter starts with a few hand-made levels that show its new thing where it cannot go wrong; the rest are built
+by `tools/gen.mjs` and sorted easier first. Levels open one after another inside a chapter; a chapter opens for the
+stars collected so far (40, 85, 130, 175) and stays open once something in it is done. A lost apple starts the level
+again by itself, the button in the corner does it at once. The hedgehog watches the apple, leans to it, jumps for
+one that flies by and is sad when it misses. There are no words in a level: a hand shows a new move.
 
 The genre is the one of "cut the rope" games; the hedgehog, the garden, the levels and the code are this game's own.
 
@@ -22,9 +27,10 @@ The genre is the one of "cut the rope" games; the hedgehog, the garden, the leve
 - `public/` — the game, served as it is (no build step):
   - `core.js` — the rules, with no browser: the apple as one point moved in fixed steps, vines as limits on its
     distance from a peg (so a replay of the same moves always ends the same way), buds, bubbles, blowers,
-    mushrooms, thorns, stars; the links of a vine are only its picture;
-  - `levels.js` — the levels and the chapters (the format is described at its top);
-  - `solutions.js` — a way to three stars for every level, written by `tools/solve.mjs`;
+    mushrooms, thorns, burrows, the weathercock, stars; the links of a vine are only its picture;
+  - `hand.js` — the chapters and their hand-made levels (the format is described at its top); `levels-gen.js` —
+    the built levels with their ways, written by `tools/gen.mjs`; `levels.js` — all of them in order;
+  - `solutions.js` — a way to three stars for every hand-made level, written by `tools/solve.mjs`;
   - `view.js` — the layout and the drawing (the garden of each chapter, the hedgehog, the apple, the hints);
     `sounds.js` — sounds; `client.js` — screens and input;
   - `hubnav.js` — the phone's "back" inside the games hub; `lang.js` and `lang/<code>.js` — the game's words in 13
@@ -33,24 +39,40 @@ The genre is the one of "cut the rope" games; the hedgehog, the garden, the leve
     updates, languages, settings. **Not edited here**: change it in game-kit and run `tools/kit-sync.mjs`.
 - `server/` — Node 22 without dependencies: static files and `/healthz`.
 - `test/` — `node --test test/*.test.js`: `core.test.js` (the rules; every level has three stars, is inside the
-  field, is solved by its solution and forgives a finger 0.1 s off), `kit.test.js` comes from game-kit.
-- `e2e/play.py` — the game in Chromium (`pwpy e2e/play.py`), screenshots in `~/tmp/e2e/snip/`.
-- `tools/solve.mjs` — the solver; `tools/icons.py` — draws the icons with the game's own hedgehog.
+  field, is solved by its way and forgives a finger 0.1 s off; in a built level every move is needed), `kit.test.js`
+  comes from game-kit.
+- `e2e/play.py` — the game in Chromium (`pwpy e2e/play.py`; `--all` lets the bot play all 120 levels), screenshots
+  in `~/tmp/e2e/snip/`.
+- `tools/gen.mjs` — builds levels; `tools/solve.mjs` — the solver for the hand-made ones; `tools/icons.py` — draws
+  the icons with the game's own hedgehog.
 
 ## Levels
 
-A level is one line in `public/levels.js`. After adding or changing one:
+A hand-made level is one line in `public/hand.js` (`HAND`, a list per chapter). After adding or changing one:
 
 ```sh
-node tools/solve.mjs            # finds the way to three stars for every level, writes public/solutions.js
-node tools/solve.mjs 7 12       # only these levels
+node tools/solve.mjs            # finds the way to three stars for every hand-made level, writes public/solutions.js
+node tools/solve.mjs 7 28       # only these (numbered through the chapters' hand-made levels)
 node tools/solve.mjs --path 7   # the apple's way under the solution, a point every 0.1 s
+node tools/gen.mjs              # builds the rest of every chapter anew (a minute and a half), or `node tools/gen.mjs 4`
 node --test test/*.test.js
 ```
 
 The solver prints `slack` for each level: the share of replays that still get everything when every move is up to
-0.1 s early or late. The tests ask for 75 % in the first chapter and 40 % after it. A change of the physics
-(`core.js`) needs all levels solved again. In the browser `?all` opens every level, `?bot` plays the solutions.
+0.1 s early or late. The tests ask for 75 % in the first hand-made levels, 70 % in the rest of the first chapter and
+40 % after it.
+
+`tools/gen.mjs` builds a level from its own playthrough: an apple on its vines, then a few times either a move or a
+thing put exactly where the apple is about to be, the hedgehog where the apple ends up and the stars on the way. So
+every built level has a way to three stars and uses everything in it. A candidate is kept only if the apple stays on
+the screen, the way forgives a late finger, no move can be left out, cutting everything at once or waiting does not
+do it, and nothing sits on top of anything; out of some hundreds a chapter takes the most different ones. The seeds
+are fixed, so the same code gives the same levels — and **a change of the physics (`core.js`) or of the number of
+hand-made levels in a chapter needs `node tools/solve.mjs && node tools/gen.mjs`**. A new chapter is a list in
+`HAND`, a line in `CHAPTERS` of `tools/gen.mjs`, a number in `NEED`, a garden in `THEMES` (`view.js`); chapters are
+only added at the end, because the saved stars are kept by a level's number.
+
+In the browser `?all` opens every level, `?bot` plays the ways.
 
 ## Develop
 

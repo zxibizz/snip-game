@@ -4,8 +4,11 @@
 - a mouse swipe across the vine cuts it: three stars, the hedgehog eats, the card, the result is saved;
 - a finger: a swipe cuts, a tap pops the bubble and makes a blower puff; a tap is not a swipe;
 - a lost apple starts the level again by itself; the button in the corner does it at once;
-- the list of levels: done, next and closed ones, a chapter closed until its stars are there;
-- the bot (?bot) finishes every level with three stars and no errors;
+- the list of levels: done, next and closed ones, a chapter closed until its stars are there; a save of the first
+  versions (three chapters of 8) keeps its stars at the levels' new numbers;
+- a burrow and the weathercock work under a finger;
+- the bot (?bot) finishes the levels with three stars and no errors: every hand-made one and every fourth of the
+  built ones, or all of them with `--all` (a quarter of an hour);
 - the field fits phones upright and on their side, a tablet and a desktop.
 The shell itself (offline, update, iPhone window, languages) is checked by game-kit's e2e/shell.py.
 Screenshots: ~/tmp/e2e/snip/.
@@ -13,7 +16,9 @@ Screenshots: ~/tmp/e2e/snip/.
 import pathlib
 import sys
 
-KIT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parents[2] / 'game-kit')
+ALL = '--all' in sys.argv
+ARGS = [a for a in sys.argv[1:] if not a.startswith('--')]
+KIT = pathlib.Path(ARGS[0] if ARGS else pathlib.Path(__file__).resolve().parents[2] / 'game-kit')
 sys.path.insert(0, str(KIT / 'e2e'))
 from common import Check, serve, shots, watch_errors  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
@@ -128,7 +133,7 @@ def main():
         touch('touchStart', tx, ty)
         c.ok(not page.evaluate('__snip.game.apple.bubble'), 'a finger on the bubble pops it at once, before it lifts')
         touch('touchEnd')
-        page.evaluate('__snip.start(8)')
+        page.evaluate('__snip.start(24)')
         page.wait_for_timeout(900)
         page.screenshot(path=str(OUT / 'blower.png'))
         tap(1.6, 7.5)
@@ -140,52 +145,71 @@ def main():
         t0 = page.evaluate('__snip.game.t')
         page.wait_for_timeout(300)
         c.ok(page.evaluate('__snip.mode') == 'pause' and page.evaluate('__snip.game.t') == t0, 'the pause stops the level')
-        page.click('#btnHome')
+        # the weathercock: a tap turns the fall over and the apple goes up round its peg
+        page.evaluate('__snip.start(96)')
+        page.wait_for_timeout(900)
+        page.screenshot(path=str(OUT / 'weathercock.png'))
+        tap(8.5, 11)
+        page.wait_for_timeout(900)
+        c.ok(page.evaluate('__snip.game.down') == -1 and page.evaluate('__snip.game.apple.y') < 8, 'a tap on the weathercock: the apple falls up')
+        # a burrow: in at one hole, out of the other
+        page.evaluate('__snip.start(72)')
+        page.wait_for_timeout(400)
+        swipe(2, 4, 4, 4)
+        page.wait_for_function('__snip.mode === "win"', timeout=8000)
+        c.ok(page.evaluate('__snip.game.got') == 3, 'through the burrow to the hedgehog, three stars')
+        page.screenshot(path=str(OUT / 'burrow.png'))
         ctx.close()
 
-        # the list: with one level done the second is next, the third closed, chapter 2 asks for stars
+        # the list, with a save of the first versions: level 1 done, old 9 and 10 (the blowers) done too
         ctx = b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, has_touch=True)
         page = ctx.new_page()
         errors += watch_errors(page)
-        page.add_init_script('''localStorage.setItem('snip.save', JSON.stringify({ v: 1, d: { stars: [3], at: 1 } }))''')
+        page.add_init_script('''if (!localStorage.getItem('snip.save')) localStorage.setItem('snip.save', JSON.stringify({ f: 1, v: { stars: [3, -1, -1, -1, -1, -1, -1, -1, 2, 1], at: 10 } }))''')
         page.goto(base + '/?lang=ru')
         page.wait_for_selector('#home:not([hidden])')
-        saved = page.evaluate('__snip.progress.stars[0]')
-        if saved != 3:   # the store's own format: write through the game instead
-            page.evaluate('__snip.progress.stars[0] = 3')
+        c.ok(page.evaluate('[__snip.progress.stars[0], __snip.progress.stars[24], __snip.progress.stars[25], __snip.progress.stars[8]]') == [3, 2, 1, -1],
+             'an old save: the stars are at the levels\' new numbers')
+        c.ok(page.inner_text('#starsN') == '6/360', 'home: 6 of 360 stars')
         page.click('#btnLevels')
         page.wait_for_timeout(300)
-        page.screenshot(path=str(OUT / 'levels.png'))
+        page.screenshot(path=str(OUT / 'levels.png'), full_page=True)
         lv = lambda n: page.locator(f'.lv[data-level="{n}"]')
         c.ok(lv(1).locator('svg.on').count() == 3 and 'next' in (lv(2).get_attribute('class') or '') and lv(3).is_disabled(), 'the list: level 1 done, 2 next, 3 closed')
-        c.ok(lv(9).is_disabled() and page.locator('.chap.shut').count() == 2, 'chapters 2 and 3 are closed until their stars are there')
+        c.ok(not lv(27).is_disabled() and lv(28).is_disabled(), 'a chapter with something done in it stays open: 27 is next there')
+        c.ok(lv(49).is_disabled() and page.locator('.chap.shut').count() == 3 and page.locator('.chap').count() == 5, 'the other chapters are closed until their stars are there')
+        c.ok(page.evaluate('__snip.progress.open.length') == 0, 'six stars had opened no chapter in the old version either')
         lv(2).click()
         page.wait_for_function('__snip.mode === "play" && __snip.index === 1')
         c.ok(True, 'a level opens from the list')
+        page.reload()
+        page.wait_for_selector('#home:not([hidden])')
+        c.ok(page.evaluate('__snip.progress.stars[24]') == 2 and page.evaluate('localStorage.getItem("snip.progress") !== null'), 'the moved save is kept, under its own key')
         ctx.close()
 
-        # the bot finishes every level with three stars
+        # the bot finishes the levels with three stars
         ctx = b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=1)
         page = ctx.new_page()
         errors += watch_errors(page)
         page.goto(base + '/?bot&all&lang=ru')
         page.wait_for_selector('#home:not([hidden])')
-        n = page.evaluate('import("./levels.js").then((m) => m.LEVELS.length)')
+        n, hand = page.evaluate('import("./levels.js").then((m) => [m.LEVELS.length, m.HAND.map((h) => h.length)])')
+        which = [i for i in range(n) if ALL or i % 24 < hand[i // 24] or i % 4 == 3]
         bad = []
-        for i in range(n):
+        for i in which:
             page.evaluate(f'__snip.start({i})')
-            if i in (4, 12, 19, 23):
+            if i % 24 == 23:
                 page.wait_for_timeout(1300)
                 page.screenshot(path=str(OUT / f'level{i + 1}.png'))
             try:
-                page.wait_for_function('__snip.mode === "win"', timeout=20000)
+                page.wait_for_function('__snip.mode === "win"', timeout=22000)
             except Exception:
                 bad.append(i + 1)
                 continue
             if page.evaluate('__snip.game.got') != 3:
                 bad.append(i + 1)
-        c.ok(not bad, f'the bot finishes all {n} levels with three stars (failed: {bad})')
-        c.ok(page.evaluate('__snip.progress.stars.reduce((a, b) => a + Math.max(0, b), 0)') == n * 3, f'{n * 3} stars saved')
+        c.ok(not bad, f'the bot finishes {len(which)} of the {n} levels with three stars (failed: {bad})')
+        c.ok(page.evaluate('__snip.progress.stars.reduce((a, b) => a + Math.max(0, b || 0), 0)') == len(which) * 3, f'{len(which) * 3} stars saved')
         page.click('#btnWinLevels')
         page.wait_for_timeout(300)
         page.screenshot(path=str(OUT / 'levels-done.png'), full_page=True)
@@ -199,7 +223,7 @@ def main():
             page.goto(base + '/?lang=ru&all&bot')
             page.wait_for_selector('#home:not([hidden])')
             page.screenshot(path=str(OUT / f'{name}-home.png'))
-            page.evaluate('__snip.start(15)')
+            page.evaluate('__snip.start(31)')
             page.wait_for_timeout(1500)
             page.screenshot(path=str(OUT / f'{name}.png'))
             box = page.evaluate('''async () => { const { W, H } = await import('./core.js'); const L = __snip.L, r = document.getElementById('hud').getBoundingClientRect();
