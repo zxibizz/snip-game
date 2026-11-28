@@ -186,16 +186,19 @@ export class Game {
     return true;
   }
 
-  // a tap at (x, y): the bubble around the apple, or a blower; returns 'pop', 'puff' or null
-  tap(x, y) {
+  // A tap at (x, y): the bubble around the apple, or a blower; returns 'pop', 'puff' or null. reach: how far from
+  // the thing the finger may land — a moving bubble is hard to hit, so the page gives a tap more room than a touch
+  // that has only just come down.
+  tap(x, y, reach = 1) {
     if (this.over) return null;
     const a = this.apple;
-    if (a.bubble && Math.hypot(x - a.x, y - a.y) <= BUBBLE_R + 0.5 && this.pop()) return 'pop';
+    if (a.bubble && Math.hypot(x - a.x, y - a.y) <= BUBBLE_R + reach && this.pop()) return 'pop';
+    let best = -1, near = 0.4 + reach;
     for (let i = 0; i < this.blowers.length; i++) {
-      const b = this.blowers[i];
-      if (Math.hypot(x - b.x, y - b.y) <= 1.1 && this.puff(i)) return 'puff';
+      const b = this.blowers[i], d = Math.hypot(x - b.x, y - b.y);
+      if (d <= near && b.puff <= 0) { best = i; near = d; }
     }
-    return null;
+    return best >= 0 && this.puff(best) ? 'puff' : null;
   }
 
   // ---------- time ----------

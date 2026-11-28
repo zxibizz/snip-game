@@ -87,7 +87,8 @@ test('a bubble lifts the apple until it is popped; out of the field the apple is
   const y = g.apple.y;
   run(g, 1);
   assert.ok(g.apple.y < y - 1, 'it floats up');
-  assert.equal(g.tap(g.apple.x + 0.5, g.apple.y), 'pop');
+  assert.equal(g.tap(g.apple.x + 1.5, g.apple.y, 0.35), null, 'a touch-down beside the bubble is not a pop');
+  assert.equal(g.tap(g.apple.x + 1.5, g.apple.y, 1.1), 'pop', 'a tap near it is');
   assert.equal(g.apple.bubble, false);
   run(g, 3);
   assert.deepEqual([g.state, g.why], ['lost', 'out']);

@@ -32,7 +32,9 @@ initAudio(settings);
 const query = new URLSearchParams(location.search);
 const bot = query.has('bot');
 const RETRY = 1.0, WIN_CARD = 1.5;   // seconds from the end of a level to its restart, or to the card
-const TAP_PX = 12;                   // a touch that moved less is a tap
+const SLICE_PX = 12;                 // a touch cuts once it has moved this far
+const TAP_PX = 36, TAP_MS = 450;     // a touch shorter than these, that cut nothing, is a tap
+const TOUCH_REACH = 0.1, TAP_REACH = 1.1;   // units around a bubble or a blower: at touch-down, and for a tap
 
 const starsOf = (i) => progress.stars[i] ?? -1;
 const total = () => LEVELS.reduce((n, _, i) => n + Math.max(0, starsOf(i)), 0);
@@ -123,7 +125,9 @@ loop((dt, now) => {
 document.addEventListener('pointerdown', (e) => {
   if (mode !== 'play' || swipe || e.target !== c.cv || (e.pointerType === 'mouse' && e.button !== 0)) return;
   const [x, y] = view.toWorld(e.clientX, e.clientY);
-  swipe = { id: e.pointerId, x, y, px: e.clientX, py: e.clientY, moved: 0 };
+  // a finger right on the bubble or a blower acts at once, without waiting for it to lift
+  const hit = game.tap(x, y, TOUCH_REACH) !== null;
+  swipe = { id: e.pointerId, x, y, x0: x, y0: y, px: e.clientX, py: e.clientY, moved: 0, at: performance.now(), used: hit };
   view.trace(e.clientX, e.clientY, time);
 });
 document.addEventListener('pointermove', (e) => {
@@ -132,14 +136,18 @@ document.addEventListener('pointermove', (e) => {
   for (const p of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) {
     const [x, y] = view.toWorld(p.clientX, p.clientY);
     swipe.moved += Math.hypot(p.clientX - swipe.px, p.clientY - swipe.py);
-    if (swipe.moved > TAP_PX) game.slice(swipe.x, swipe.y, x, y);
+    if (swipe.moved > SLICE_PX && game.slice(swipe.x, swipe.y, x, y)) swipe.used = true;
     swipe.x = x; swipe.y = y; swipe.px = p.clientX; swipe.py = p.clientY;
     view.trace(p.clientX, p.clientY, time);
   }
 });
+// A touch that did nothing yet, was short and did not go far is a tap: it reaches further than the touch-down did,
+// from where the finger came down or from where it lifted (a finger chasing a flying bubble slides a little).
 function lift(e, tap) {
   if (!swipe || swipe.id !== e.pointerId) return;
-  if (tap && mode === 'play' && swipe.moved <= TAP_PX) game.tap(swipe.x, swipe.y);
+  if (tap && mode === 'play' && !swipe.used && swipe.moved <= TAP_PX && performance.now() - swipe.at < TAP_MS) {
+    if (game.tap(swipe.x, swipe.y, TAP_REACH) === null) game.tap(swipe.x0, swipe.y0, TAP_REACH);
+  }
   swipe = null;
   view.liftTrace();
 }
