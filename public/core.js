@@ -16,7 +16,9 @@
 // The apple is also lost when it leaves the field.
 export const W = 10, H = 17;
 export const DT = 1 / 120;
-export const APPLE_R = 0.5, STAR_R = 0.45, EAT_R = 0.8, BUBBLE_R = 0.8;
+export const APPLE_R = 0.5, STAR_R = 0.45, BUBBLE_R = 0.8;
+// how near the hedgehog's mouth the apple is caught: wider than the face, so an apple flying by is snapped up
+export const EAT_R = 1.3;
 export const G = 20;              // gravity, units/s²
 const DRAG = 0.12;                // of the speed per second, in the air
 const BUOY = 8, BUBBLE_DRAG = 2.5;   // a bubble: up at BUOY, the speed settles at BUOY / BUBBLE_DRAG

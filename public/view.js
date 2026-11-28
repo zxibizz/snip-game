@@ -15,6 +15,7 @@ export const THEMES = [
   { sky: ['#3b4f8f', '#1c2759'], far: '#2a3a78', near: '#22306a', ground: '#1a2554', ink: '#0d1433', bar: '#2a3a78' },
 ];
 const VINE = '#cdeb6e', VINE_EDGE = '#2f5d2a';
+const SNAP = 0.16;   // seconds a caught apple takes to the mouth
 
 function starPath(ctx, r) {
   ctx.beginPath();
@@ -125,7 +126,7 @@ export function createView() {
   // u: px per unit of the field; (bx, by): the field's top-left on the screen
   const L = { w: 0, h: 0, u: 30, bx: 0, by: 0 };
   let layer = null, key = '', apple = null, star = null, T = THEMES[0];
-  let parts = [], rings = [], trail = [], squash = [], hogAt = 0, lastGot = -9;
+  let parts = [], rings = [], trail = [], squash = [], hogAt = 0, lastGot = -9, eaten = null;
 
   function sprite(paint, R, dpr, pad = 1.5) {
     const px = Math.max(4, Math.ceil(R * dpr)), half = Math.ceil(px * pad) + 1, cv = document.createElement('canvas');
@@ -184,7 +185,7 @@ export function createView() {
   const X = (x) => L.bx + x * L.u, Y = (y) => L.by + y * L.u;
   const toWorld = (px, py) => [(px - L.bx) / L.u, (py - L.by) / L.u];
 
-  function clear() { parts = []; rings = []; trail = []; squash = []; lastGot = -9; }
+  function clear() { parts = []; rings = []; trail = []; squash = []; lastGot = -9; eaten = null; }
   function burst(x, y, n, colors, speed, life, size, grav = 9) {
     for (let i = 0; i < n; i++) {
       const a = Math.random() * TAU, v = speed * (0.4 + Math.random() * 0.6);
@@ -205,7 +206,7 @@ export function createView() {
         const side = (Math.random() * 2 - 1) * 0.5, v = 9 + Math.random() * 7;
         parts.push({ x: b.x + b.dx * 0.6 - b.dy * side, y: b.y + b.dy * 0.6 + b.dx * side, vx: b.dx * v, vy: b.dy * v, g: 0, life: 0.3 + Math.random() * 0.2, age: 0, size: 0.5, col: 'rgba(255,255,255,.8)', streak: true });
       }
-    } else if (e.type === 'eat') { hogAt = time; burst(e.x, e.y, 9, ['#e8383b', '#fff3d0', '#6fc04a'], 4, 0.5, 0.12); }
+    } else if (e.type === 'eat') { hogAt = time; eaten = { x: e.x, y: e.y }; burst(game.level.goal.x, game.level.goal.y, 9, ['#e8383b', '#fff3d0', '#6fc04a'], 4, 0.5, 0.12); }
     else if (e.type === 'thorn') burst(e.x, e.y, 16, ['#e8383b', '#b01f2e', '#fff3d0', '#ff8a7a'], 7, 0.7, 0.2);
   }
   // the finger's trace while it cuts
@@ -307,7 +308,8 @@ export function createView() {
 
     // the hedgehog
     const gx = G.goal.x, gy = G.goal.y, dx = a.x - gx, dy = a.y - gy, d = Math.hypot(dx, dy) || 1;
-    const mood = game.state === 'won' ? (time - hogAt < 1.3 ? 'chew' : 'idle') : game.state === 'lost' ? 'sad' : 'idle';
+    const snap = game.state === 'won' && time - hogAt < SNAP;
+    const mood = game.state === 'won' ? (snap ? 'idle' : time - hogAt < 1.4 ? 'chew' : 'idle') : game.state === 'lost' ? 'sad' : 'idle';
     // its tuft of grass, wherever it sits
     ctx.fillStyle = T.ink; ctx.globalAlpha = 0.25;
     ctx.beginPath(); ctx.ellipse(X(gx), Y(gy + 0.86), 1.5 * u, 0.3 * u, 0, 0, TAU); ctx.fill();
@@ -317,7 +319,7 @@ export function createView() {
     ctx.quadraticCurveTo(X(gx), Y(gy + 1.2), X(gx - 1.45), Y(gy + 0.8));
     ctx.fill(); ctx.stroke();
     ctx.save(); ctx.translate(X(gx), Y(gy));
-    paintHog(ctx, 0.95 * u, { lx: dx / d, ly: dy / d, open: game.state === 'play' ? clamp01((4 - d) / 2.4) : 0, mood, t: time });
+    paintHog(ctx, 0.95 * u, { lx: dx / d, ly: dy / d, open: snap ? 1 : game.state === 'play' ? clamp01((4.4 - d) / 2.4) : 0, mood, t: time });
     ctx.restore();
 
     // the apple
@@ -326,6 +328,14 @@ export function createView() {
       stamp(ctx, apple, 0, 0);
       ctx.restore();
       if (a.bubble) bubble(ctx, X(a.x), Y(a.y), BUBBLE_R * u);
+    }
+
+    // a caught apple flies the last bit into the mouth, getting smaller
+    if (game.state === 'won' && eaten && time - hogAt < SNAP) {
+      const k = (time - hogAt) / SNAP, q = k * k;
+      ctx.save(); ctx.translate(X(eaten.x + (gx - eaten.x) * q), Y(eaten.y + (gy - eaten.y) * q)); ctx.rotate(a.turn + k * 3);
+      stamp(ctx, apple, 0, 0, 1 - 0.75 * q);
+      ctx.restore();
     }
 
     // rings and bits
