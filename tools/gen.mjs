@@ -11,7 +11,8 @@
 // it, the stars on the way there. So the moves that built the level are a way to all three stars (`way`), and every
 // thing in the level is used by it. A candidate is kept only if
 // - the apple never leaves the screen on that way, and the way takes a sensible time;
-// - a finger that is JITTER seconds early or late at every move still gets everything often enough (`slack`);
+// - every move has room: it may come `window` seconds early or late in all (the moves after it moving with it) and
+//   the way still brings everything — a fifth of a second at least, more in the first chapter;
 // - no move of the way can be left out, cutting everything at once does not do it, and neither does waiting;
 // - things do not sit on top of each other, the hedgehog is whole on the screen and not across the apple's way.
 // Thorns are added where they do not touch the way, by choice under the lazy "cut everything" fall.
@@ -20,13 +21,13 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Game, act, segDist, W, H, DT, APPLE_R, EAT_R, BUBBLE_R, BURROW_R } from '../public/core.js';
-import { play, slack } from './solve.mjs';
+import { play, slack, centre, narrowest, WINDOW } from './solve.mjs';
 import { HAND, CHAPTER } from '../public/hand.js';
 
 const FILE = fileURLToPath(new URL('../public/levels-gen.js', import.meta.url));
 // what a chapter may use besides vines: its own new thing first (it has to be in most of its levels)
 export const CHAPTERS = [
-  { name: 'garden', things: ['bud', 'bubble'], own: [], thorns: 0.5, minSlack: 0.7, seed: 101 },
+  { name: 'garden', things: ['bud', 'bubble'], own: [], thorns: 0.5, minSlack: 0.7, window: 0.26, seed: 101 },
   { name: 'evening', things: ['puff', 'bud', 'bubble'], own: ['puff'], thorns: 0.5, timed: 0.3, minSlack: 0.55, seed: 202 },
   { name: 'night', things: ['shroom', 'puff', 'bud', 'bubble'], own: ['shroom'], thorns: 0.6, timed: 0.2, minSlack: 0.5, seed: 303 },
   { name: 'dusk', things: ['burrow', 'shroom', 'puff', 'bud', 'bubble'], own: ['burrow'], thorns: 0.6, timed: 0.2, minSlack: 0.5, seed: 404 },
@@ -189,7 +190,7 @@ function add(kind, te, L0, way0, s, rnd, spec) {
     const deg = Math.round((Math.atan2(nx, -ny) * 180) / Math.PI), x = R(s.x + ux * (APPLE_R + 0.2)), y = R(s.y + uy * (APPLE_R + 0.2));
     if (Math.abs(deg) > 50 && Math.abs(deg) < 130) return null;   // a cap on its side reads badly
     if (!inField(x, y, 1.1) || !clear(L, x, y, 1.7)) return null;
-    L.shrooms.push([x, y, deg]);
+    L.shrooms.push([x, y, deg, 1.2]);   // a wide cap: a bounce is touchy enough
     want = 'bounce';
   } else if (kind === 'bud') {
     // the ring's edge where the apple is: it swings under the bud
@@ -335,8 +336,9 @@ export function build(spec, rnd, events) {
 }
 
 // everything a level has to be; returns it with its numbers, or null
-export function check(L, way, kinds, spec) {
-  const v = play(L, way);
+export function check(L, way0, kinds, spec) {
+  if (!play(L, way0).full) return null;
+  const way = centre(L, way0), v = play(L, way);
   if (!v.full || v.time > 11 || v.time < 2) return null;
   const s = sim(L, way, 20);
   if (!visible(s.path)) return null;
@@ -347,21 +349,25 @@ export function check(L, way, kinds, spec) {
   if (play(L, []).won) return null;
   if (way.length > 1 && play(L, L.ropes.map((_, i) => [0.3, 'r' + i])).full) return null;
   for (let i = 0; i < way.length; i++) if (play(L, way.filter((_, k) => k !== i)).full) return null;   // a move for nothing
+  const room = narrowest(L, way);
+  if (room < (spec.window || WINDOW)) return null;
   const k = slack(L, way);
   if (k < spec.minSlack) return null;
   const level = {};
   for (const key of ['apple', 'goal', 'ropes', 'buds', 'stars', 'bubbles', 'blowers', 'shrooms', 'thorns', 'burrows']) if (key === 'apple' || key === 'goal' || L[key].length) level[key] = L[key];
   if (L.flip) level.flip = L.flip;
-  return { level, way, kinds, slack: k, time: v.time, hard: way.length + (1 - k) * 3 + kinds.length * 0.3 };
+  return { level, way, kinds, slack: k, room, time: v.time, hard: way.length + kinds.length * 0.3 + (room === Infinity ? 0 : Math.max(0, 0.6 - room) * 4) };
 }
 
 // a chapter's levels: many candidates, then the most different ones, easier first
 export function chapter(c, { log = () => {} } = {}) {
   const spec = CHAPTERS[c], need = CHAPTER - HAND[c].length, rnd = rng(spec.seed), pool = [];
-  for (let n = 0; n < 60000 && pool.length < need * 14; n++) {
+  // candidates enough to choose from, and enough of them with the chapter's own thing
+  const mine = (lv) => spec.own.length === 0 || lv.kinds.some((k) => spec.own.includes(k));
+  for (let n = 0, own = 0; n < 600000 && (pool.length < need * 10 || own < need * 2); n++) {
     const events = 2 + Math.floor(rnd() * 4);   // 2 to 5 things after the start
     const lv = build(spec, rnd, events);
-    if (lv) pool.push(lv);
+    if (lv && (pool.length < need * 10 || mine(lv))) { pool.push(lv); if (mine(lv)) own++; }
   }
   log(`chapter ${c + 1}: ${pool.length} candidates`);
   // Most levels of a chapter show its own thing. The same start and order of things comes once, the same things in
@@ -394,7 +400,7 @@ export function chapter(c, { log = () => {} } = {}) {
 function write(all) {
   const one = (lv) => {
     const body = Object.entries(lv.level).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(', ');
-    return `    { ${body}, way: ${JSON.stringify(lv.way).replaceAll('"', "'")} },   // ${lv.kinds.join(' ')}; slack ${Math.round(lv.slack * 100)}%`;
+    return `    { ${body}, way: ${JSON.stringify(lv.way).replaceAll('"', "'")} },   // ${lv.kinds.join(' ')}; slack ${Math.round(lv.slack * 100)}%, window ${lv.room === Infinity ? 'any' : lv.room.toFixed(2)}`;
   };
   const text = `// Written by tools/gen.mjs — do not edit by hand: the levels after the hand-made ones, chapter by chapter. Each has\n// its \`way\`: the moves that bring all three stars ([seconds, move]), which are also how the level was built.\nexport const GEN = [\n${all.map((ch, i) => `  [   // chapter ${i + 1}\n${ch.map(one).join('\n')}\n  ],`).join('\n')}\n];\n`;
   fs.writeFileSync(FILE, text.replace(/"/g, ''));
@@ -417,10 +423,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     } catch { /* the first run */ }
     const only = args.map(Number).filter((n) => n > 0);
     const all = CHAPTERS.map((spec, c) => {
-      if (only.length && !only.includes(c + 1) && old[c]) return old[c].map((lv, i) => { const { way, ...level } = lv; return { level, way, kinds: notes[c]?.[i] || ['kept'], slack: slack(level, way) }; });
+      if (only.length && !only.includes(c + 1) && old[c]) return old[c].map((lv, i) => { const { way, ...level } = lv; return { level, way, kinds: notes[c]?.[i] || ['kept'], slack: slack(level, way), room: narrowest(level, way) }; });
       const t0 = Date.now(), got = chapter(c, { log: console.log });
       console.log(`chapter ${c + 1} (${spec.name}): ${got.length} of ${CHAPTER - HAND[c].length} levels, ${Date.now() - t0} ms`);
-      for (const lv of got) console.log('  ', lv.kinds.join(' ').padEnd(44), 'moves', lv.way.length, 'slack', lv.slack.toFixed(2), 'time', lv.time.toFixed(1));
+      for (const lv of got) console.log('  ', lv.kinds.join(' ').padEnd(44), 'moves', lv.way.length, 'window', lv.room, 'slack', lv.slack.toFixed(2), 'time', lv.time.toFixed(1));
       if (got.length < CHAPTER - HAND[c].length) process.exitCode = 1;
       return got;
     });

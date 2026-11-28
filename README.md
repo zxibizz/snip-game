@@ -54,18 +54,20 @@ A hand-made level is one line in `public/hand.js` (`HAND`, a list per chapter). 
 node tools/solve.mjs            # finds the way to three stars for every hand-made level, writes public/solutions.js
 node tools/solve.mjs 7 28       # only these (numbered through the chapters' hand-made levels)
 node tools/solve.mjs --path 7   # the apple's way under the solution, a point every 0.1 s
-node tools/gen.mjs              # builds the rest of every chapter anew (a minute and a half), or `node tools/gen.mjs 4`
+node tools/gen.mjs              # builds the rest of every chapter anew (a quarter of an hour), or `node tools/gen.mjs 4`
 node --test test/*.test.js
 ```
 
-The solver prints `slack` for each level: the share of replays that still get everything when every move is up to
-0.1 s early or late. The tests ask for 75 % in the first hand-made levels, 70 % in the rest of the first chapter and
-40 % after it.
+Both tools measure how much room a finger has. `window` is how many seconds the tightest move of a way may come
+early or late in all, the moves after it moving with it (a player times a move by what the apple is doing); `slack`
+is the share of replays that still get everything when every move is up to 0.1 s off. The tests ask for a window of
+0.2 s in every level (0.26 s in the first chapter). Before 0.2.1 only `slack` was asked for, and levels with a
+window of 0.04–0.1 s got through: a way that exists is not yet a way a person can take.
 
 `tools/gen.mjs` builds a level from its own playthrough: an apple on its vines, then a few times either a move or a
 thing put exactly where the apple is about to be, the hedgehog where the apple ends up and the stars on the way. So
 every built level has a way to three stars and uses everything in it. A candidate is kept only if the apple stays on
-the screen, the way forgives a late finger, no move can be left out, cutting everything at once or waiting does not
+the screen, every move has its window, no move can be left out, cutting everything at once or waiting does not
 do it, and nothing sits on top of anything; out of some hundreds a chapter takes the most different ones. The seeds
 are fixed, so the same code gives the same levels — and **a change of the physics (`core.js`) or of the number of
 hand-made levels in a chapter needs `node tools/solve.mjs && node tools/gen.mjs`**. A new chapter is a list in

@@ -8,8 +8,9 @@
 //
 // A solution is a list of [seconds from the start, move]; a move is a vine's id ('r0', 'b1'), 'pop' or 'puff0'.
 // The search is random tries improved by small changes, from a fixed seed. Among the ways found it keeps the one
-// that forgives the most: `slack` is the share of replays that still get everything when every move is up to
-// JITTER seconds early or late — a level whose only way needs a perfect moment is no fun on a phone.
+// that forgives the most: `window` is how many seconds the tightest move of the way may come early or late (the
+// moves after it moving with it) — a level whose only way needs a perfect moment is no fun on a phone; `slack` is
+// the share of replays that still get everything when every move is up to JITTER seconds off.
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Game, act, normalize, DT } from '../public/core.js';
@@ -18,6 +19,7 @@ import { HAND } from '../public/hand.js';
 const LEVELS = HAND.flat();   // the hand-made levels: the built ones carry their way (tools/gen.mjs)
 
 export const JITTER = 0.1;
+export const WINDOW = 0.2;   // seconds every move of a way has to have, for a finger
 const LIMIT = 14;          // seconds a try may take
 const FILE = fileURLToPath(new URL('../public/solutions.js', import.meta.url));
 
@@ -53,6 +55,45 @@ export function slack(level, script, jitter = JITTER, tries = 40, seed = 7) {
   return ok / tries;
 }
 
+// How early and how late move k may come when the moves after it keep their distance from it (a player times a move
+// by what the apple is doing, so being late with one makes the next ones late too): [lo, hi] seconds around the way's
+// moment, searched in steps of STEP up to REACH. `key`: 'full' for all the stars, 'won' for the hedgehog alone.
+const STEP = 0.02, REACH = 1;
+export function window(level, way, k, key = 'full') {
+  const ok = (d) => play(level, way.map(([t, m], i) => [i >= k ? t + d : t, m]))[key];
+  const least = (k ? way[k - 1][0] + 0.05 : 0) - way[k][0];   // not before the move before it, not before the start
+  let lo = 0, hi = 0;
+  for (let d = -STEP; d >= least - 1e-9 && d >= -REACH && ok(d); d -= STEP) lo = d;
+  for (let d = STEP; d <= REACH + 1e-9 && ok(d); d += STEP) hi = d;
+  return [lo, hi];
+}
+// The narrowest window of the way's moves, in seconds. A first move that can wait a whole second is not counted:
+// nothing moves until it is made.
+export function narrowest(level, way, key = 'full') {
+  let min = Infinity;
+  for (let k = 0; k < way.length; k++) {
+    const [lo, hi] = window(level, way, k, key);
+    if (k === 0 && hi >= REACH - STEP) continue;
+    min = Math.min(min, hi - lo);
+  }
+  return Math.round(min * 100) / 100;
+}
+// The same way with every move in the middle of its window.
+export function centre(level, way) {
+  let w = way.map((m) => [...m]);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let k = 0; k < w.length; k++) {
+      const [lo, hi] = window(level, w, k);
+      if (k === 0 && hi >= REACH - STEP) continue;
+      const d = Math.round(((lo + hi) / 2) * 100) / 100;
+      if (!d) continue;
+      const moved = w.map(([t, m], i) => [i >= k ? Math.round((t + d) * 100) / 100 : t, m]);
+      if (play(level, moved).full) w = moved;
+    }
+  }
+  return w;
+}
+
 function universe(level) {
   const L = normalize(level), u = [];
   L.ropes.forEach((_, i) => u.push('r' + i));
@@ -78,7 +119,7 @@ export function solve(level, { seed = 1, restarts = Number(process.env.RESTARTS)
   if (!u.length) return null;
   const pick = () => u[Math.floor(r() * u.length)];
   let best = null;
-  for (let n = 0; n < restarts && found.length < 12; n++) {
+  for (let n = 0; n < restarts && found.length < 24; n++) {
     let s = tidy(Array.from({ length: 1 + Math.floor(r() * Math.min(7, u.length + 2)) }, () => [r() * 8, pick()]));
     let v = play(level, s);
     for (let c = 0; c < climbs && !v.full; c++) {
@@ -93,26 +134,19 @@ export function solve(level, { seed = 1, restarts = Number(process.env.RESTARTS)
     if (!best || v.value > best.v.value) best = { s, v };
     if (v.full) found.push(prune(level, s));
   }
-  if (!found.length) return { script: best.s, ...best.v, slack: 0 };
-  // the most forgiving of the ways found, then its moments moved to the middle of their windows
+  if (!found.length) return { script: best.s, ...best.v, slack: 0, window: 0 };
+  // of the ways found: the one whose tightest move has the most room (more than half a second is all the same),
+  // then the quickest and shortest
   let top = null;
-  const rate = (s, k) => k - play(level, s).time * 0.02 - s.length * 0.01;   // forgiving first, then quick and short
-  for (const s of found) { const k = slack(level, s); if (!top || rate(s, k) > rate(top.s, top.k)) top = { s, k }; }
-  for (let c = 0; c < 120 && top.k < 1; c++) {
-    const q = top.s.map((x) => [...x]), k = Math.floor(r() * q.length);
-    q[k][0] = Math.max(0, q[k][0] + (r() * 2 - 1) * 0.12);
-    const t = tidy(q);
-    if (!play(level, t).full) continue;
-    const kk = slack(level, t);
-    if (kk > top.k) top = { s: t, k: kk };
+  for (let s of found) {
+    // no waiting before the first move when nothing moves until then
+    const wait = s[0][0] - 0.3;
+    if (wait > 0) { const t = tidy(s.map(([at, m]) => [at - wait, m])); if (play(level, t).full) s = t; }
+    s = centre(level, s);
+    const w = narrowest(level, s), rate = Math.min(w, 0.5) * 10 - play(level, s).time * 0.05 - s.length * 0.02;
+    if (!top || rate > top.rate) top = { s, rate, w };
   }
-  // no waiting before the first move when nothing moves until then
-  const wait = top.s[0][0] - 0.3;
-  if (wait > 0) {
-    const t = tidy(top.s.map(([at, m]) => [at - wait, m]));
-    if (play(level, t).full) { const k = slack(level, t); if (k >= top.k - 0.05) top = { s: t, k }; }
-  }
-  return { script: top.s, ...play(level, top.s), slack: top.k };
+  return { script: top.s, ...play(level, top.s), slack: slack(level, top.s), window: top.w };
 }
 
 function write(all) {
@@ -139,7 +173,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const t0 = Date.now(), res = solve(LEVELS[i]);
       all[i] = res.script;
       if (!res.full) bad++;
-      console.log(`${String(i + 1).padStart(2)}  ${res.full ? 'ok ' : 'NO '} stars ${res.stars}  moves ${res.script.length}  slack ${(res.slack * 100).toFixed(0).padStart(3)}%  ${res.time.toFixed(1)} s  ${JSON.stringify(res.script)}  (${Date.now() - t0} ms)`);
+      console.log(`${String(i + 1).padStart(2)}  ${res.full ? 'ok ' : 'NO '} stars ${res.stars}  moves ${res.script.length}  window ${res.window === Infinity ? ' any' : res.window.toFixed(2)}  slack ${(res.slack * 100).toFixed(0).padStart(3)}%  ${res.time.toFixed(1)} s  ${JSON.stringify(res.script)}  (${Date.now() - t0} ms)`);
     }
     write(all);
     if (bad) { console.log(`${bad} level(s) without a full solution`); process.exitCode = 1; }

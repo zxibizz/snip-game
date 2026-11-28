@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { Game, W, H, DT, G, act, replay, movesOf, segDist } from '../public/core.js';
 import { LEVELS, WAYS, HAND, MENU, CHAPTER, NEED, chapterOf } from '../public/levels.js';
 import { GEN } from '../public/levels-gen.js';
-import { play, slack, JITTER } from '../tools/solve.mjs';
+import { play, slack, narrowest, window, JITTER, WINDOW } from '../tools/solve.mjs';
 
 const run = (g, seconds) => { for (let i = 0; i < Math.round(seconds / DT); i++) g.step(); return g; };
 const types = (g) => g.events.map((e) => e.type);
@@ -217,6 +217,16 @@ test('levels: the way of each brings all three stars, and a finger 0.1 s early o
     const least = i < HAND[0].length ? 0.75 : chapterOf(i) === 0 ? 0.7 : 0.4;
     assert.ok(k >= least, `level ${i + 1}: only ${k * 100}% of the tries within ${JITTER} s make it`);
   });
+});
+
+test('levels: every move of the way has room for a finger — a fifth of a second, more in the first chapter', () => {
+  LEVELS.forEach((level, i) => {
+    const room = narrowest(level, WAYS[i]), least = chapterOf(i) === 0 ? 0.26 : WINDOW;
+    assert.ok(room >= least, `level ${i + 1}: a move of ${JSON.stringify(WAYS[i])} has only ${room} s`);
+  });
+  // what the measure means: the cut of level 2 at the end of the swing may be this early or late
+  const [lo, hi] = window(LEVELS[1], WAYS[1], 1);
+  assert.ok(lo < -0.1 && hi > 0.1 && !play(LEVELS[1], WAYS[1].map(([t, m], k) => [k === 1 ? t + hi + 0.1 : t, m])).full);
 });
 
 test('built levels: the apple stays on the screen on its way, every move of the way is needed, moves are not on top of each other', () => {
