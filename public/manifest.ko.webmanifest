@@ -1,0 +1,26 @@
+{
+  "name": "싹둑",
+  "short_name": "싹둑",
+  "description": "덩굴을 잘라 고슴도치에게 사과를 주세요: 광고 없음, 오프라인 지원",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#8fd6b8",
+  "theme_color": "#8fd6b8",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
