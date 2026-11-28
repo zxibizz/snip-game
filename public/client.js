@@ -109,6 +109,7 @@ loop((dt, now) => {
     const g = game.level.goal, near = game.state === 'play' && Math.hypot(game.apple.x - g.x, game.apple.y - g.y) < 2.6;
     if (near && !wasNear) sfx.near();
     wasNear = near;
+    if (view.takeMiss()) sfx.miss();
     if (mode === 'end') {
       if (game.state === 'lost' && time - endAt > RETRY) start(index);
       else if (game.state === 'won' && time - endAt > WIN_CARD) showWin();

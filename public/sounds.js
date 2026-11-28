@@ -23,6 +23,11 @@ export const sfx = {
   grab() { note(392, { type: 'triangle', vol: 0.12, dur: 0.12, to: 587, lp: 2400 }); },
   bounce() { note(180, { type: 'sine', vol: 0.2, dur: 0.2, to: 420 }); knock(0.5, { f: 220 }); },
   near() { note(880, { type: 'sine', vol: 0.05, dur: 0.1, to: 1100 }); },
+  // the hedgehog bit the air: teeth, then a small sad sigh
+  miss() {
+    knock(0.45, { f: 520, delay: 0.14 });
+    note(440, { type: 'sine', vol: 0.09, a: 0.02, dur: 0.32, to: 300, delay: 0.42 });
+  },
   eat() {
     for (let i = 0; i < 3; i++) burst({ type: 'bandpass', f0: 900 - i * 120, q: 2, vol: 0.16, dur: 0.07, delay: i * 0.16 });
     haptic([12, 60, 12]);

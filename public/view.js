@@ -16,6 +16,9 @@ export const THEMES = [
 ];
 const VINE = '#cdeb6e', VINE_EDGE = '#2f5d2a';
 const SNAP = 0.16;   // seconds a caught apple takes to the mouth
+// The hedgehog tries for an apple that comes close: it leans to it inside REACH, and when the apple gets away
+// (GONE farther than it came) it lunges, bites the air (LUNGE s) and is sad about it (SULK s).
+const REACH = 3.1, GONE = 0.35, LUNGE = 0.3, SULK = 1.5;
 
 function starPath(ctx, r) {
   ctx.beginPath();
@@ -101,7 +104,7 @@ export function paintHog(ctx, s, { lx = 0, ly = 0, open = 0, mood = 'idle', t = 
     ctx.beginPath(); ctx.arc(ex + lx * s * 0.08 - s * 0.04, ey + ly * s * 0.1 - s * 0.05, s * 0.04, 0, TAU); ctx.fill();
     if (mood === 'sad') {
       ctx.strokeStyle = '#3d2a1e'; ctx.lineWidth = s * 0.07; ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(ex - k * s * 0.24, ey - s * 0.24); ctx.lineTo(ex + k * s * 0.16, ey - s * 0.38); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(ex - k * s * 0.2, ey - s * 0.42); ctx.lineTo(ex + k * s * 0.2, ey - s * 0.3); ctx.stroke();   // brows up in the middle: sad, not cross
     }
   }
   // the nose and the mouth
@@ -127,6 +130,8 @@ export function createView() {
   const L = { w: 0, h: 0, u: 30, bx: 0, by: 0 };
   let layer = null, key = '', apple = null, star = null, T = THEMES[0];
   let parts = [], rings = [], trail = [], squash = [], hogAt = 0, lastGot = -9, eaten = null;
+  // near: the closest the apple came on this pass (0: it is not near); miss: the try that failed
+  let near = 0, miss = null, missed = false;
 
   function sprite(paint, R, dpr, pad = 1.5) {
     const px = Math.max(4, Math.ceil(R * dpr)), half = Math.ceil(px * pad) + 1, cv = document.createElement('canvas');
@@ -185,7 +190,7 @@ export function createView() {
   const X = (x) => L.bx + x * L.u, Y = (y) => L.by + y * L.u;
   const toWorld = (px, py) => [(px - L.bx) / L.u, (py - L.by) / L.u];
 
-  function clear() { parts = []; rings = []; trail = []; squash = []; lastGot = -9; eaten = null; }
+  function clear() { parts = []; rings = []; trail = []; squash = []; lastGot = -9; eaten = null; near = 0; miss = null; missed = false; }
   function burst(x, y, n, colors, speed, life, size, grav = 9) {
     for (let i = 0; i < n; i++) {
       const a = Math.random() * TAU, v = speed * (0.4 + Math.random() * 0.6);
@@ -309,7 +314,21 @@ export function createView() {
     // the hedgehog
     const gx = G.goal.x, gy = G.goal.y, dx = a.x - gx, dy = a.y - gy, d = Math.hypot(dx, dy) || 1;
     const snap = game.state === 'won' && time - hogAt < SNAP;
-    const mood = game.state === 'won' ? (snap ? 'idle' : time - hogAt < 1.4 ? 'chew' : 'idle') : game.state === 'lost' ? 'sad' : 'idle';
+    // the try for an apple flying by
+    const since = miss ? time - miss.at : 9;
+    if (game.state === 'play') {
+      if (d < REACH && since > LUNGE) {
+        if (!near || d < near) near = d;
+        else if (d > near + GONE && since > SULK) { miss = { at: time, x: dx / d, y: dy / d }; missed = true; near = 0; }
+      } else if (d >= REACH) near = 0;
+    } else near = 0;
+    const lunge = miss && time - miss.at < LUNGE ? Math.sin(((time - miss.at) / LUNGE) * Math.PI) : 0;
+    const sulk = game.state === 'play' && miss && !lunge && time - miss.at < SULK;
+    const mood = game.state === 'won' ? (snap ? 'idle' : time - hogAt < 1.4 ? 'chew' : 'idle') : game.state === 'lost' || sulk ? 'sad' : 'idle';
+    // leaning to the apple while it is near, the jump of the try, the droop after it
+    const lean = game.state === 'play' && !sulk && !lunge ? clamp01((REACH - d) / 1.6) * 0.16 : 0;
+    const ox = lunge ? miss.x * lunge * 0.55 : (dx / d) * lean, oy = lunge ? miss.y * lunge * 0.55 : sulk ? 0.07 * Math.min(1, (time - miss.at - LUNGE) / 0.2) : (dy / d) * lean;
+    const mouth = snap ? 1 : lunge ? (time - miss.at < LUNGE * 0.55 ? 1 : 0) : game.state === 'play' && !sulk ? clamp01((4.4 - d) / 2.4) : 0;
     // its tuft of grass, wherever it sits
     ctx.fillStyle = T.ink; ctx.globalAlpha = 0.25;
     ctx.beginPath(); ctx.ellipse(X(gx), Y(gy + 0.86), 1.5 * u, 0.3 * u, 0, 0, TAU); ctx.fill();
@@ -318,8 +337,10 @@ export function createView() {
     for (let i = 0; i < 8; i++) { const x0 = gx - 1.45 + i * 0.3625; ctx.quadraticCurveTo(X(x0 + 0.18), Y(gy + 0.28 - 0.14 * Math.sin(i * 2.4) - 0.16 * Math.sin(((i + 0.5) / 8) * Math.PI)), X(x0 + 0.3625), Y(gy + 0.8)); }
     ctx.quadraticCurveTo(X(gx), Y(gy + 1.2), X(gx - 1.45), Y(gy + 0.8));
     ctx.fill(); ctx.stroke();
-    ctx.save(); ctx.translate(X(gx), Y(gy));
-    paintHog(ctx, 0.95 * u, { lx: dx / d, ly: dy / d, open: snap ? 1 : game.state === 'play' ? clamp01((4.4 - d) / 2.4) : 0, mood, t: time });
+    ctx.save(); ctx.translate(X(gx + ox), Y(gy + oy));
+    ctx.rotate((lunge ? miss.x * lunge * 0.22 : (dx / d) * lean * 0.5) + (sulk ? Math.sin(time * 2.2) * 0.03 : 0));
+    if (lunge) ctx.scale(1 + lunge * 0.06, 1 + lunge * 0.06);
+    paintHog(ctx, 0.95 * u, { lx: sulk ? 0 : dx / d, ly: sulk ? 0.9 : dy / d, open: mouth, mood, t: time });
     ctx.restore();
 
     // the apple
@@ -330,6 +351,10 @@ export function createView() {
       if (a.bubble) bubble(ctx, X(a.x), Y(a.y), BUBBLE_R * u);
     }
 
+    if (miss && !miss.sighed && time - miss.at > LUNGE + 0.25 && game.state === 'play') {
+      miss.sighed = true;
+      for (let i = 0; i < 3; i++) parts.push({ x: gx + 0.25 + i * 0.12, y: gy + 0.1, vx: 0.9 + i * 0.3, vy: -0.5 - i * 0.2, g: 0, life: 0.7, age: 0, size: 0.16 - i * 0.03, col: 'rgba(255,255,255,.75)', rot: 0 });
+    }
     // a caught apple flies the last bit into the mouth, getting smaller
     if (game.state === 'won' && eaten && time - hogAt < SNAP) {
       const k = (time - hogAt) / SNAP, q = k * k;
@@ -423,5 +448,5 @@ export function createView() {
     }
   }
 
-  return { L, layout, draw, clear, onEvent, trace, liftTrace, toWorld, starGot: () => lastGot };
+  return { L, layout, draw, clear, onEvent, trace, liftTrace, toWorld, starGot: () => lastGot, takeMiss: () => { const m = missed; missed = false; return m; } };
 }

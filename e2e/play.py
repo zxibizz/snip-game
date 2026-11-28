@@ -86,8 +86,10 @@ def main():
         swipe(7, 3.5, 8.5, 5.5)
         page.wait_for_timeout(100)
         c.ok(page.evaluate('__snip.game.ropes.map((r) => r.id).join()') == 'r0', 'a finger swipe cuts the vine it crosses, not the other')
-        # both cut at once: the apple falls off the field and the level starts again by itself
-        swipe(3, 4.5, 6.5, 4.5)
+        # both cut with one swipe, from the start: the apple falls off the field and the level starts again by itself
+        page.click('#btnRetry')
+        page.wait_for_timeout(450)
+        swipe(4.6, 4.4, 8.4, 4.4)
         page.wait_for_function('__snip.game.state === "lost"', timeout=6000)
         page.wait_for_timeout(300)
         page.screenshot(path=str(OUT / 'lost.png'))
