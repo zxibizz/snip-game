@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<meta name="theme-color" content="#8fd6b8">
+<meta name="theme-color" content="#dfeadd">
 <meta name="description" content="Cut the vines, feed the hedgehog: no ads, works offline">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -17,38 +17,45 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="stylesheet" href="kit/ui.css">
 <style>
-  /* the game's colours and its own screens; the shell's rules are in kit/ui.css */
-  :root { --bg: #8fd6b8; --cta: #ffd23f; --accent: #ff7fb0; }
-  #home h1 { margin: 8vh 0 0; font-size: clamp(40px, min(17vw, 16vh), 110px); white-space: nowrap; font-weight: 900; letter-spacing: -.02em; color: #fff;
-    text-shadow: 0 .06em 0 #2f8a66, 0 .14em .3em rgba(10, 60, 40, .35); }
+  /* flat paper on the chapter's sheet: client.js sets --bg, --tone, --title, --flat and --tile from view.js */
+  :root { --bg: #dfeadd; --tone: #35574a; --title: #3f6b57; --flat: rgba(255, 255, 255, .62); --tile: #fff;
+    --paper: #f7f4ec; --ink: #3d3a36; --cta: #f5bd42; --cta-ink: #4a3508; --accent: #4a9f92; }
+  .screen:not(.tint), .hud, .ver { color: var(--tone); }
+  .ib.solid:not(.upd), #home .ob { background: var(--flat); color: var(--tone); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .ib.upd { box-shadow: none; }
+  .pill { background: none; color: inherit; box-shadow: none; padding: 0 4px; font-size: 20px; font-weight: 800; }
+  .cta, .cta:active { box-shadow: 0 4px 10px rgba(20, 24, 30, .16); }
+  .cta:active { transform: scale(.95); }
+  .card { background: var(--paper); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .ob { border: 0; background: rgba(61, 58, 54, .09); }
+  #home h1 { margin: 8vh 0 0; font-size: clamp(40px, min(17vw, 16vh), 110px); white-space: nowrap; font-weight: 900; letter-spacing: -.02em; color: var(--title); }
   #home .row { margin-top: 12px; }
   #home .cta { margin: auto; translate: 0 -2vh; }
   #home .under { margin-bottom: 9vh; }
-  #home .ob { color: var(--ink); background: var(--glass); box-shadow: 0 2px 10px rgba(0, 0, 0, .12); }
   @media (max-height: 420px) { #home h1 { margin-top: 1vh; } #home .cta { translate: none; } #home .under { margin-bottom: 2vh; } }
   .hud .gap { flex: 1; pointer-events: none; }
-  .stars3 { display: inline-flex; gap: 2px; font-size: 22px; color: rgba(29, 36, 51, .22); }
-  .stars3 svg.on { color: #f2a900; }
-  /* the list of levels: a chapter is a block of round buttons; a closed chapter shows the stars it needs */
-  #levels { justify-content: flex-start; overflow-y: auto; touch-action: pan-y; -webkit-overflow-scrolling: touch; background: rgba(10, 40, 30, .42);
-    -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
-  #levels .bar { position: sticky; top: 0; z-index: 1; }
+  .stars3 { display: inline-flex; gap: 2px; font-size: 22px; }
+  .stars3 svg { opacity: .22; }
+  .stars3 svg.on, .star { opacity: 1; color: #efb02c; }
+  /* the list of levels: a chapter is a sheet of its own colour with round buttons; a closed one shows the stars it needs */
+  #levels { justify-content: flex-start; overflow-y: auto; touch-action: pan-y; -webkit-overflow-scrolling: touch; background: var(--bg); padding-top: 0; }
+  #levels .bar { position: sticky; top: 0; z-index: 1; flex: none; background: var(--bg); padding: calc(var(--top) + 12px) 0 8px; }
   #chapters { align-self: stretch; display: flex; flex-direction: column; align-items: center; padding-bottom: 20px; }
-  .chap { width: min(420px, 100%); box-sizing: border-box; margin: 10px 0 6px; padding: 14px 12px 16px; border-radius: 26px; background: var(--glass); color: var(--ink);
-    display: flex; flex-direction: column; align-items: center; gap: 10px; }
-  .chap .need { display: none; }
+  .chap { width: min(420px, 100%); box-sizing: border-box; margin: 8px 0; padding: 16px 14px; border-radius: 26px; background: var(--sheet); color: var(--tone);
+    box-shadow: 0 0 0 1.5px var(--flat), 0 2px 8px rgba(20, 24, 40, .16); display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .chap .need { display: none; background: var(--flat); }
   .chap.shut .need { display: inline-flex; }
-  .chap.shut .grid { opacity: .45; }
-  .chap .dot { width: 34px; height: 10px; border-radius: 5px; }
+  .chap.shut .grid { opacity: .5; }
   .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; align-self: stretch; }
-  .lv { aspect-ratio: 1; border-radius: 20px; background: #fff; box-shadow: 0 3px 0 rgba(29, 36, 51, .16); display: flex; flex-direction: column; align-items: center;
-    justify-content: center; gap: 2px; font-size: 24px; font-weight: 800; color: var(--ink); }
-  .lv:active { transform: translateY(2px); }
+  .lv { aspect-ratio: 1; border-radius: 20px; background: var(--tile); display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 2px; font-size: 24px; font-weight: 800; color: var(--tone); }
+  .lv:active { transform: scale(.95); }
   .lv .stars3 { font-size: 15px; gap: 0; }
   .lv.next { background: var(--cta); color: var(--cta-ink); }
-  .lv:disabled { background: rgba(255, 255, 255, .5); box-shadow: none; color: rgba(29, 36, 51, .4); }
+  .lv.next svg.on { color: inherit; }
+  .lv:disabled { background: var(--flat); }
   .lv:disabled .stars3 { display: none; }
-  .lv svg.lock { font-size: 22px; }
+  .lv svg.lock { font-size: 20px; opacity: .4; }
   #win .stars3 { font-size: 64px; gap: 4px; }
   #win .stars3 svg.on { animation: snip-star .45s cubic-bezier(.2, 1.7, .4, 1) both; }
   #win .stars3 svg.on:nth-child(2) { animation-delay: .22s; }
@@ -76,7 +83,7 @@
   </div>
   <h1 data-t="app.name">Snip</h1>
   <div class="row">
-    <span class="pill num" data-t-aria="a11y.stars"><svg style="color:#f2a900"><use href="#i-star"/></svg><span id="starsN">0</span></span>
+    <span class="pill num" data-t-aria="a11y.stars"><svg class="star"><use href="#i-star"/></svg><span id="starsN">0</span></span>
   </div>
   <button class="cta" id="btnPlay" data-t-aria="kit.play"><svg><use href="#i-play"/></svg></button>
   <div class="row under">
@@ -87,7 +94,7 @@
 <section id="levels" class="screen" hidden>
   <div class="bar">
     <button class="ib solid" id="btnLevelsBack" data-t-aria="kit.home"><svg><use href="#i-back"/></svg></button>
-    <span class="pill num" data-t-aria="a11y.stars"><svg style="color:#f2a900"><use href="#i-star"/></svg><span id="levelsStars">0</span></span>
+    <span class="pill num" data-t-aria="a11y.stars"><svg class="star"><use href="#i-star"/></svg><span id="levelsStars">0</span></span>
   </div>
   <div id="chapters"></div>
 </section>

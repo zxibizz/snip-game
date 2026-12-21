@@ -71,11 +71,15 @@ function resize() {
   c = makeCanvas(document.body, c);
   view.layout(c, win, theme());
 }
+// a chapter's colours for the buttons and words in el
+function tint(el, T) { for (const [k, v] of [['--sheet', T.page], ['--tone', T.ink], ['--flat', T.flat], ['--tile', T.tile]]) el.style.setProperty(k, v); }
 function retheme() {
   view.layout(c, win, theme());
-  const bar = THEMES[theme()].bar;
-  document.documentElement.style.setProperty('--bg', bar);
-  document.querySelector('meta[name="theme-color"]').content = bar;
+  const T = THEMES[theme()];
+  tint(document.documentElement, T);
+  document.documentElement.style.setProperty('--bg', T.page);
+  document.documentElement.style.setProperty('--title', T.title);
+  document.querySelector('meta[name="theme-color"]').content = T.page;
 }
 initShell({ resize });
 
@@ -217,7 +221,8 @@ function showLevels() {
   for (let ch = 0; ch * CHAPTER < LEVELS.length; ch++) {
     const open = chapterOpen(ch), box = document.createElement('div');
     box.className = 'chap' + (open ? '' : ' shut');
-    box.innerHTML = `<span class="dot" style="background:${THEMES[ch % THEMES.length].near}"></span><span class="chip num need">${icon('lock')}${icon('star')}<span>${NEED[ch] ?? 0}</span></span><div class="grid"></div>`;
+    tint(box, THEMES[ch % THEMES.length]);
+    box.innerHTML = `<span class="chip num need">${icon('lock')}${icon('star').replace('<svg', '<svg class="star"')}<span>${NEED[ch] ?? 0}</span></span><div class="grid"></div>`;
     for (let i = ch * CHAPTER; i < Math.min(LEVELS.length, (ch + 1) * CHAPTER); i++) {
       const b = document.createElement('button'), ok = levelOpen(i);
       b.className = 'lv' + (i === first && ok ? ' next' : '');

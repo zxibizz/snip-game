@@ -1,6 +1,6 @@
 """Draws the game's icons with the game's own hedgehog and apple (view.js): pwpy tools/icons.py [game-kit checkout]
 
-The hedgehog looks up at the apple on its vine, on the garden's green, full bleed (the icons are maskable: the
+The hedgehog looks up at the apple on its vine, on the first chapter's sheet, full bleed (the icons are maskable: the
 picture keeps inside the middle 80 %, which every launcher shape keeps). Writes public/icons/*.png.
 """
 import base64
@@ -14,21 +14,20 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 
 GAME = pathlib.Path(__file__).resolve().parents[1]
 JS = '''async ([size, inner]) => {
-  const { paintHog, paintApple } = await import('./view.js');
+  const { paintHog, paintApple, THEMES } = await import('./view.js');
   const cv = document.createElement('canvas'); cv.width = cv.height = size;
   const ctx = cv.getContext('2d');
-  const bg = ctx.createLinearGradient(0, 0, 0, size);
-  bg.addColorStop(0, '#bdeeda'); bg.addColorStop(1, '#63c09b');
-  ctx.fillStyle = bg; ctx.fillRect(0, 0, size, size);
+  const T = THEMES[0];
+  ctx.fillStyle = T.page; ctx.fillRect(0, 0, size, size);
   const u = (size * inner) / 2, mid = size / 2;
   // the vine and the apple, up and to the right
-  const ax = mid + 0.42 * u, ay = mid - 0.5 * u;
+  const ax = mid + 0.45 * u, ay = mid - 0.66 * u;
   ctx.lineCap = 'round';
-  for (const [w, col] of [[0.13, '#2f5d2a'], [0.065, '#cdeb6e']]) { ctx.strokeStyle = col; ctx.lineWidth = w * u; ctx.beginPath(); ctx.moveTo(ax + 0.1 * u, -0.1 * u); ctx.lineTo(ax, ay); ctx.stroke(); }
-  ctx.save(); ctx.translate(ax, ay); paintApple(ctx, 0.3 * u); ctx.restore();
+  ctx.strokeStyle = T.rope; ctx.lineWidth = 0.075 * u; ctx.beginPath(); ctx.moveTo(ax + 0.1 * u, -0.1 * u); ctx.lineTo(ax, ay); ctx.stroke();
+  ctx.save(); ctx.translate(ax, ay); paintApple(ctx, 0.26 * u); ctx.restore();
   // the hedgehog, mouth open
-  ctx.save(); ctx.translate(mid - 0.12 * u, mid + 0.6 * u);
-  paintHog(ctx, 0.56 * u, { lx: 0.7, ly: -0.8, open: 0.8, t: 0 });
+  ctx.save(); ctx.translate(mid - 0.1 * u, mid + 0.62 * u);
+  paintHog(ctx, 0.58 * u, { lx: 0.7, ly: -0.8, open: 0.8, t: 0 });
   ctx.restore();
   return cv.toDataURL('image/png');
 }'''

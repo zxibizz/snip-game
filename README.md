@@ -6,12 +6,12 @@ A physics puzzle for the family: an apple hangs on vines, a hedgehog waits for i
 swings, falls, floats and bounces, and has to reach the hedgehog — with the three stars of the level, if you can.
 120 levels in five chapters of 24, each bringing something new:
 
-- the garden (1–24): vines, a loose vine, a bud that throws a vine when the apple comes near, bubbles (tap to pop),
+- the first sheet, green (1–24): vines, a loose vine, a bud that throws a vine when the apple comes near, bubbles (tap to pop),
   thorns;
-- the evening (25–48): blowers (tap for a puff of wind), stars that stay only a few seconds;
-- the night (49–72): mushrooms that bounce the apple;
-- the dusk (73–96): burrows — in at one hole, out of the other at the same speed, the vines stay behind;
-- the sky (97–120): the weathercock — a tap turns the pull of the earth over, the apple falls up and a bubble
+- sand (25–48): blowers (tap for a puff of wind), stars that stay only a few seconds;
+- sky blue (49–72): mushrooms that bounce the apple;
+- the evening, dark blue (73–96): burrows — in at one hole, out of the other at the same speed, the vines stay behind;
+- the night, plum (97–120): the weathercock — a tap turns the pull of the earth over, the apple falls up and a bubble
   sinks, until the next tap.
 
 A chapter starts with a few hand-made levels that show its new thing where it cannot go wrong; the rest are built
@@ -20,7 +20,10 @@ stars collected so far (40, 85, 130, 175) and stays open once something in it is
 again by itself, the button in the corner does it at once. The hedgehog watches the apple, leans to it, jumps for
 one that flies by and is sad when it misses. There are no words in a level: a hand shows a new move.
 
-The genre is the one of "cut the rope" games; the hedgehog, the garden, the levels and the code are this game's own.
+The look is calm cut paper: one plain sheet per chapter, light ones first and dark ones for the last two, things of one
+to three plain shapes with a thin flat shadow. No outlines, no scenery: whatever is on the sheet takes part in the game.
+
+The genre is the one of "cut the rope" games; the hedgehog, the look, the levels and the code are this game's own.
 
 ## Layout
 
@@ -31,7 +34,7 @@ The genre is the one of "cut the rope" games; the hedgehog, the garden, the leve
   - `hand.js` — the chapters and their hand-made levels (the format is described at its top); `levels-gen.js` —
     the built levels with their ways, written by `tools/gen.mjs`; `levels.js` — all of them in order;
   - `solutions.js` — a way to three stars for every hand-made level, written by `tools/solve.mjs`;
-  - `view.js` — the layout and the drawing (the garden of each chapter, the hedgehog, the apple, the hints);
+  - `view.js` — the layout and the drawing (the sheet and colours of each chapter, the hedgehog, the apple, the hints);
     `sounds.js` — sounds; `client.js` — screens and input;
   - `hubnav.js` — the phone's "back" inside the games hub; `lang.js` and `lang/<code>.js` — the game's words in 13
     languages; `version.js`, `sw.js` — the version and the offline cache (`tools/release.mjs` writes both);
@@ -71,7 +74,7 @@ the screen, every move has its window, no move can be left out, cutting everythi
 do it, and nothing sits on top of anything; out of some hundreds a chapter takes the most different ones. The seeds
 are fixed, so the same code gives the same levels — and **a change of the physics (`core.js`) or of the number of
 hand-made levels in a chapter needs `node tools/solve.mjs && node tools/gen.mjs`**. A new chapter is a list in
-`HAND`, a line in `CHAPTERS` of `tools/gen.mjs`, a number in `NEED`, a garden in `THEMES` (`view.js`); chapters are
+`HAND`, a line in `CHAPTERS` of `tools/gen.mjs`, a number in `NEED`, a sheet in `THEMES` (`view.js`); chapters are
 only added at the end, because the saved stars are kept by a level's number.
 
 In the browser `?all` opens every level, `?bot` plays the ways.
