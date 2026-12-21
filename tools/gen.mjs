@@ -26,7 +26,7 @@ import { Game, act, segDist, W, H, DT, APPLE_R, EAT_R, BUBBLE_R, BURROW_R } from
 import { play, slack, centre, narrowest, WINDOW } from './solve.mjs';
 import { HAND, CHAPTER } from '../public/hand.js';
 import { SOLUTIONS } from '../public/solutions.js';
-import { measure, run, context } from './measure.mjs';
+import { measure, run, context, universe } from './measure.mjs';
 
 const FILE = fileURLToPath(new URL('../public/levels-gen.js', import.meta.url));
 // ---------- what a level must be (tools/measure.mjs numbers; the tests take these too) ----------
@@ -57,6 +57,16 @@ export function target(c, place) {
 // "the same" is the same start of the level and the same kinds of moves and events; not again within SAME_GAP places, at
 // most SAME_MOST times in a chapter
 export const SAME_GAP = (c) => (c === 0 ? 3 : 6), SAME_MOST = (c) => (c === 0 ? 5 : 2);
+// the same `m.kinds` (the moves and events in order) not more than KINDS_MOST times in one of the chapters 2 to 5
+export const KINDS_MOST = 4;
+// how a built level starts (as start() makes it): hang, vee, three, swing, loose, bubbled
+export function startOf(level) {
+  const [ax, ay] = level.apple, ropes = level.ropes || [];
+  if ((level.bubbles || []).some(([x, y]) => x === ax && y === ay)) return 'bubbled';
+  if (ropes.length >= 3) return 'three';
+  if (ropes.length === 2) return ropes[1].length > 2 ? 'loose' : 'vee';
+  return ropes[0] && ropes[0][0] === ax ? 'hang' : 'swing';
+}
 export const sameOf = (e) => `${Array.isArray(e.kinds) ? e.kinds[0] : 'hand'}|${e.m.kinds}`;
 // the names of the thresholds a level (the numbers of measure.mjs) does not hold; intro: a hand-made level that brings
 // something new in (free of "it plays itself"); place: from 0, where it stands in its chapter
@@ -92,6 +102,9 @@ function rng(seed) {
   let s = seed >>> 0;
   return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
+// why candidates die, by step (the counts of one process; gen.mjs --why prints them)
+export const WHY = {};
+const no = (why) => { WHY[why] = (WHY[why] || 0) + 1; return null; };
 const FAR = [-60, -60];   // the hedgehog while the level is being built: nowhere
 
 // plays the way so far; path[i] is the apple after step i + 1
@@ -138,10 +151,34 @@ const inField = (x, y, mx = 0.75, top = 1.35, bottom = 1.4) => x >= mx && x <= W
 const clear = (L, x, y, gap) => things(L).every(([tx, ty]) => Math.hypot(tx - x, ty - y) >= gap) && Math.hypot(L.apple[0] - x, L.apple[1] - y) >= 1.9;
 const copy = (L) => JSON.parse(JSON.stringify(L));
 
+// ---------- the chapter's own thing ----------
+// the event of the thing in m.kinds / in the game, by the name of the thing
+const OWN_EVENT = { puff: 'puff', shroom: 'bounce', burrow: 'burrow', flip: 'flip' };
+// the level without the chapter's own thing (the moves of the way stay: a move that does nothing is ignored)
+function without(L, kind) {
+  const o = copy(L);
+  if (kind === 'puff') o.blowers = [];
+  else if (kind === 'shroom') o.shrooms = [];
+  else if (kind === 'burrow') o.burrows = [];
+  else if (kind === 'flip') o.flip = null;
+  return o;
+}
+// the own thing is put at the first moment it can be; before that the apple is made ready (a vine cut, a bubble popped)
+function ownFirst(own, st, rnd) {
+  // the weathercock: mostly after a vine is cut (a hanging apple turned up at once only flies off), or in a bubble after a pop
+  if (own === 'flip') return st.roped && rnd() < 0.75 ? 'cut' : st.bubble && rnd() < 0.5 ? 'pop' : own;
+  if (own === 'shroom') return !st.roped && !st.bubble && st.falling ? own : st.roped ? 'cut' : st.bubble ? 'pop' : null;
+  // a burrow where the apple has moved off its start (else a vine is cut first)
+  if (own === 'burrow') return st.bubble ? 'pop' : st.away < 1 && st.roped ? 'cut' : own;
+  return own;
+}
+
 // ---------- how a level starts ----------
 function start(spec, rnd) {
   const L = { apple: null, goal: FAR, ropes: [], buds: [], stars: [], bubbles: [], blowers: [], shrooms: [], thorns: [], burrows: [], flip: null };
   const kinds = spec.starts ? [...spec.starts] : ['hang', 'hang', 'vee', 'vee', 'swing', 'swing', 'loose', 'three'];
+  // a mushroom: more from a hanging or resting apple, so that it falls straight down
+  if (spec.ownSet && spec.own[0] === 'shroom') kinds.push('hang', 'hang', 'hang', 'hang', 'vee', 'vee', 'vee');
   if (!spec.starts && spec.things.includes('bubble')) kinds.push('bubbled');
   const kind = kinds[Math.floor(rnd() * kinds.length)];
   const between = (a, b) => a + rnd() * (b - a);
@@ -184,6 +221,7 @@ function stateOf(s) {
   return { roped: g.ropes.length > 0, bubble: g.apple.bubble, speed, falling: s.vy * g.down > 3.5, ids: g.ropes.map((r) => r.id), down: g.down };
 }
 function choose(spec, st, rnd, used) {
+  if (spec.ownSet && !used.has(spec.own[0])) return ownFirst(spec.own[0], st, rnd);
   const w = [];
   const flips = used.flips || 0;
   const add = (kind, n) => { if (kind === 'flip' && (flips >= 2 || used.last === 'flip')) return; if (kind === 'cut' || kind === 'pop' || spec.things.includes(kind)) for (let i = 0; i < n * (spec.own.includes(kind) && !used.has(kind) ? 3 : 1); i++) w.push(kind); };
@@ -207,10 +245,10 @@ function add(kind, te, L0, way0, s, rnd, spec) {
   const speed = st.speed || 1, ux = s.vx / speed, uy = s.vy / speed;
   let want = null;   // the event that has to follow
   if (kind === 'cut') {
-    if (!st.ids.length) return null;
+    if (!st.ids.length) return no('add:cut:noid');
     way.push([te, st.ids[Math.floor(rnd() * st.ids.length)]]);
   } else if (kind === 'pop') {
-    if (!st.bubble) return null;
+    if (!st.bubble) return no('add:pop:nobubble');
     way.push([te, 'pop']);
   } else if (kind === 'flip') {
     if (!L.flip) {
@@ -219,7 +257,7 @@ function add(kind, te, L0, way0, s, rnd, spec) {
         const x = rnd() < 0.5 ? R(between(0.9, 1.6)) : R(between(8.4, 9.1)), y = R(between(3, 13));
         if (clear(L, x, y, 1.6) && nearest(s.path, x, y) > 1.7) L.flip = [x, y];
       }
-      if (!L.flip) return null;
+      if (!L.flip) return no('add:flip:noplace');
     }
     way.push([te, 'flip']);
   } else if (kind === 'puff') {
@@ -227,33 +265,33 @@ function add(kind, te, L0, way0, s, rnd, spec) {
     const dirs = st.roped || st.bubble ? [0, 180] : [0, 180, 0, 180, -90 * st.down];
     const deg = dirs[Math.floor(rnd() * dirs.length)] + Math.round(between(-12, 12)), dx = Math.cos(rad(deg)), dy = Math.sin(rad(deg));
     const far = between(1.4, 2.6), x = R(s.x - dx * far), y = R(s.y - dy * far);
-    if (!inField(x, y, 0.7) || !clear(L, x, y, 1.5) || nearest(s.path, x, y) < 1.25) return null;
+    if (!inField(x, y, 0.7) || !clear(L, x, y, 1.5) || nearest(s.path, x, y) < 1.25) return no('add:puff:place');
     L.blowers.push([x, y, deg]);
     way.push([R(te - 0.04), 'puff' + (L.blowers.length - 1)]);
   } else if (kind === 'bubble') {
     const x = R(s.x), y = R(s.y);
-    if (st.bubble || !inField(x, y, 1) || !clear(L, x, y, 1.5)) return null;
+    if (st.bubble || !inField(x, y, 1) || !clear(L, x, y, 1.5)) return no('add:bubble:place');
     L.bubbles.push([x, y]);
     want = 'bubble';
   } else if (kind === 'shroom') {
-    if (st.roped || st.bubble || !st.falling) return null;
+    if (st.roped || st.bubble || !st.falling) return no('add:shroom:state');
     // under the apple, its cap turned to it, tipped a little to one side
-    const tip = rad(between(-24, 24)), nx = -(ux * Math.cos(tip) - uy * Math.sin(tip)), ny = -(ux * Math.sin(tip) + uy * Math.cos(tip));
+    const tip = rad(between(-(spec.ownSet ? 12 : 24), spec.ownSet ? 12 : 24)), nx = -(ux * Math.cos(tip) - uy * Math.sin(tip)), ny = -(ux * Math.sin(tip) + uy * Math.cos(tip));
     const deg = Math.round((Math.atan2(nx, -ny) * 180) / Math.PI), x = R(s.x + ux * (APPLE_R + 0.2)), y = R(s.y + uy * (APPLE_R + 0.2));
-    if (Math.abs(deg) > 50 && Math.abs(deg) < 130) return null;   // a cap on its side reads badly
-    if (!inField(x, y, 1.1) || !clear(L, x, y, 1.7)) return null;
-    L.shrooms.push([x, y, deg, 1.2]);   // a wide cap: a bounce is touchy enough
+    if (Math.abs(deg) > 50 && Math.abs(deg) < 130) return no('add:shroom:side');   // a cap on its side reads badly
+    if (!inField(x, y, 1.1) || !clear(L, x, y, 1.7)) return no('add:shroom:place');
+    L.shrooms.push([x, y, deg, spec.ownSet ? 1.6 : 1.2]);   // a wide cap: a bounce is touchy enough
     want = 'bounce';
   } else if (kind === 'bud') {
     // the ring's edge where the apple is: it swings under the bud
     const r = R(between(1.6, 2.3)), a = rad(between(-75, 75)) + (st.down > 0 ? -Math.PI / 2 : Math.PI / 2);
     const x = R(s.x + Math.cos(a) * r * 0.96), y = R(s.y + Math.sin(a) * r * 0.96);
-    if (!inField(x, y, 0.9) || !clear(L, x, y, 1.5)) return null;
+    if (!inField(x, y, 0.9) || !clear(L, x, y, 1.5)) return no('add:bud:place');
     L.buds.push([x, y, r]);
     want = 'grab';
   } else if (kind === 'burrow') {
     const x = R(s.x), y = R(s.y);
-    if (!inField(x, y, 1) || !clear(L, x, y, 1.6)) return null;
+    if (!inField(x, y, 1) || !clear(L, x, y, 1.6)) return no('add:burrow:place');
     for (let i = 0; i < 30; i++) {
       const tx = R(between(1.3, 8.7)), ty = R(between(2, 11));
       if (Math.hypot(tx - x, ty - y) < 3.5 || !clear(L, tx, ty, 1.6) || nearest(s.path, tx, ty) < 1.4) continue;
@@ -261,27 +299,28 @@ function add(kind, te, L0, way0, s, rnd, spec) {
       want = 'burrow';
       break;
     }
-    if (!want) return null;
+    if (!want) return no('add:burrow:noexit');
   } else return null;
 
   // the way so far must stay as it was, the new thing must do its work, and the apple must go on
   const steps = s.path.length / 2, after = sim(L, way, te + 0.45);
-  if (after.g.over || !visible(after.path)) return null;
+  if (after.g.over) return no('add:' + kind + ':after-over');
+  if (!visible(after.path)) { if (process.env.DBG && kind === 'flip') { const q = after.path; let k = 0; for (; k < q.length; k += 2) if (q[k] < SEEN.x0 || q[k] > SEEN.x1 || q[k + 1] < SEEN.y0 || q[k + 1] > SEEN.y1) break; console.error('flip off at step', k / 2, 'of', q.length / 2, 'xy', q[k], q[k + 1], 'te', te, 'apple', s.x, s.y, 'v', s.vx, s.vy, 'roped', st.roped); } return no('add:' + kind + ':after-offscreen'); }
   const moved = kind === 'cut' || kind === 'pop' || kind === 'flip' || kind === 'puff';
-  if (!samePrefix(s.path, after.path, Math.max(0, steps - (moved ? 6 : 14)))) return null;
-  if (want && !after.events.some((e) => e.type === want && e.t > te - 0.2)) return null;
+  if (!samePrefix(s.path, after.path, Math.max(0, steps - (moved ? 6 : 14)))) return no('add:'+kind+':prefix-changed');
+  if (want && !after.events.some((e) => e.type === want && e.t > te - 0.2)) return no('add:'+kind+':no-event');
   if (moved) {
     // the move has to change something: compare with the apple left alone
     const alone = sim(L, way0, te + 0.45);
-    if (alone.g.over) return null;
-    if (Math.hypot(alone.x - after.x, alone.y - after.y) < (kind === 'puff' ? 0.5 : 0.25)) return null;
+    if (alone.g.over) return no('add:'+kind+':alone-over');
+    if (Math.hypot(alone.x - after.x, alone.y - after.y) < (kind === 'puff' ? 0.5 : 0.25)) return no('add:'+kind+':no-change');
   }
   const at = want ? after.events.find((e) => e.type === want && e.t > te - 0.2).t : te;
   return { L, way, at: Math.max(te, at) };
 }
 
 // ---------- the hedgehog, the stars, the thorns ----------
-function seat(L, way, cur, rnd) {
+function seat(L, way, cur, rnd, spec = {}) {
   const s = sim(L, way, cur + 2.2);
   if (!visible(s.path)) { /* the apple may leave later: only the part before the hedgehog matters */ }
   const from = Math.round((cur + 0.5) / DT), to = Math.min(s.path.length / 2, Math.round((cur + 2.1) / DT)), spots = [];
@@ -296,11 +335,19 @@ function seat(L, way, cur, rnd) {
     if (L.ropes.some(([px, py]) => segDist(px, py, L.apple[0], L.apple[1], x - 1.3, y - 0.5, x + 1.3, y - 0.5) < 0.5)) continue;   // behind a vine
     spots.push([x, y]);
   }
-  return spots.length ? spots[Math.floor(rnd() * spots.length)] : null;
+  if (!spots.length) return null;
+  if (spec.ownSet) {
+    // the hedgehog where the way does not come without the chapter's own thing
+    const bare = without(L, spec.own[0]);
+    const mine = spots.filter(([x, y]) => !play({ ...bare, goal: [x, y] }, way).won);
+    if (!mine.length) return no('build:seat-without-own');
+    return mine[Math.floor(rnd() * mine.length)];
+  }
+  return spots[Math.floor(rnd() * spots.length)];
 }
 function stars(L, way, first, rnd, shortest = 90) {
   const s = sim(L, way, 20), n = s.path.length / 2, from = Math.round((first + 0.2) / DT), to = n - Math.round(0.3 / DT);
-  if (s.g.state !== 'won' || to - from < shortest) return null;
+  if (s.g.state !== 'won' || to - from < shortest) return no('stars:short');
   const ok = (x, y, got) => inField(x, y, 0.7, 1.4, 1.2) && clear(L, x, y, 1.15) && L.bubbles.every(([bx, by]) => Math.hypot(bx - x, by - y) > 1.3)
     && Math.hypot(x - L.goal[0], y - L.goal[1] + 0.5) > 2.2 && Math.hypot(x - L.apple[0], y - L.apple[1]) > 1.4 && got.every(([gx, gy]) => Math.hypot(gx - x, gy - y) > 1.7);
   for (let tries = 0; tries < 40; tries++) {
@@ -315,7 +362,7 @@ function stars(L, way, first, rnd, shortest = 90) {
     }
     if (got.length === 3) return got;
   }
-  return null;
+  return no('stars:none');
 }
 function segToPath(path, x0, y0, x1, y1) {
   let m = Infinity;
@@ -355,17 +402,20 @@ function thorns(L, way, rnd) {
 // ---------- a whole level ----------
 export function build(spec, rnd, events) {
   const st0 = start(spec, rnd);
-  if (!st0) return null;
+  if (!st0) return no('build:start');
   let { L } = st0, way = [], cur = 0.3;
   const kinds = [st0.kind], used = new Set();
   for (let k = 0; k < events; k++) {
     let done = false;
     for (let tries = 0; tries < 14 && !done; tries++) {
-      const now = sim(L, way, cur), st = stateOf(now);
-      if (now.g.over) return null;
+      // the own thing of the own set: looked at half a second on, when the last move has done its work
+      const pre = spec.ownSet && !used.has(spec.own[0]);
+      const off = spec.own && spec.own[0] === 'flip' ? 0.15 : 0.5, now = sim(L, way, pre ? cur + off : cur), st = stateOf(now);
+      st.away = Math.hypot(now.x - L.apple[0], now.y - L.apple[1]);
+      if (now.g.over) return no('build:over');
       const kind = choose(spec, st, rnd, used);
-      if (!kind) return null;
-      const te = R(cur + gap(kind, st, rnd, way.length === 0 && k === 0));
+      if (!kind) return no('build:nokind');
+      const te = R(pre ? cur + off + (kind === 'shroom' ? 0.3 + rnd() * 0.5 : kind === 'flip' ? rnd() * 0.2 : gap(kind, st, rnd, way.length === 0 && k === 0)) : cur + gap(kind, st, rnd, way.length === 0 && k === 0));
       const s = sim(L, way, te);
       if (s.g.over || !visible(s.path)) continue;
       const res = add(kind, te, L, way, s, rnd, spec);
@@ -374,16 +424,17 @@ export function build(spec, rnd, events) {
       kinds.push(kind); used.add(kind); used.last = kind; if (kind === 'flip') used.flips = (used.flips || 0) + 1;
       done = true;
     }
-    if (!done) return null;
+    if (!done) return no('build:event-failed');
   }
-  if (way.length < 1) return null;
-  const goal = seat(L, way, cur, rnd);
-  if (!goal) return null;
+  if (way.length < 1) return no('build:noway');
+  const goal = seat(L, way, cur, rnd, spec);
+  if (!goal) return no('build:seat');
   L.goal = goal;
-  const got = stars(L, way, way[0][0], rnd, spec.easy || spec.fast ? 60 : 90);
-  if (!got) return null;
+  const got = stars(L, way, way[0][0], rnd, spec.shortest || (spec.easy || spec.fast ? 60 : 90));
+  if (!got) return no('build:stars');
   L.stars = got.map(([x, y]) => [x, y]);
   if (rnd() < spec.thorns) thorns(L, way, rnd);
+  if (spec.ownSet && !kinds.includes(spec.own[0])) return no('build:own-missing');
   // a star that does not wait: the first one, if the way gets to it soon enough to be fair
   if (spec.timed && rnd() < spec.timed) {
     const t = got[0][2] * DT;
@@ -394,32 +445,33 @@ export function build(spec, rnd, events) {
 
 // everything a level has to be; returns it with its numbers, or null
 export function check(L, way0, kinds, spec) {
-  if (!play(L, way0).full) return null;
+  if (!play(L, way0).full) return no('check:notfull');
   const way = centre(L, way0), v = play(L, way);
-  if (!v.full || v.time > 11 || v.time < (spec.easy || spec.fast ? 1.2 : 2)) return null;
-  if (spec.moves && way.length !== spec.moves) return null;
-  if (spec.need && !kinds.includes(spec.need)) return null;
+  if (!v.full || v.time > 11 || v.time < (spec.easy || spec.fast ? 1.2 : 2)) return no('check:time');
+  if (spec.moves && way.length !== spec.moves) return no('check:moves');
+  if (spec.need && !kinds.includes(spec.need)) return no('check:need');
   const s = sim(L, way, 20);
-  if (!visible(s.path)) return null;
+  if (!visible(s.path)) return no('check:invisible');
   // the apple does not fly over the weathercock or a blower, at any time of the way
-  if (L.flip && nearest(s.path, L.flip[0], L.flip[1]) < 1.35) return null;
-  if (L.blowers.some(([x, y]) => nearest(s.path, x, y) < 1.1)) return null;
-  for (let i = 1; i < way.length; i++) if (way[i][0] - way[i - 1][0] < 0.35) return null;   // two moves at once
-  if (play(L, []).won) return null;
-  if (!spec.easy && play(L, L.ropes.map((_, i) => [0.3, 'r' + i])).won) return null;   // cutting everything at once wins
+  if (L.flip && nearest(s.path, L.flip[0], L.flip[1]) < 1.35) return no('check:flip-near');
+  if (L.blowers.some(([x, y]) => nearest(s.path, x, y) < 1.1)) return no('check:blower-near');
+  for (let i = 1; i < way.length; i++) if (way[i][0] - way[i - 1][0] < 0.35) return no('check:two-at-once');   // two moves at once
+  if (spec.ownSet && play(without(L, spec.own[0]), way).won) return no('check:own-not-needed');   // the way without the thing does not win
+  if (play(L, []).won) return no('check:idle-wins');
+  if (!spec.easy && play(L, L.ropes.map((_, i) => [0.3, 'r' + i])).won) return no('check:lazy-wins');   // cutting everything at once wins
   // every move is needed to win; in a way of four moves or more one may be for the stars alone
   let spare = 0;
   for (let i = 0; i < way.length; i++) {
     const w = play(L, way.filter((_, k) => k !== i));
-    if (w.full) return null;   // a move for nothing
+    if (w.full) return no('check:move-for-nothing');   // a move for nothing
     if (w.won) spare++;
   }
-  if (spare > (way.length >= 4 ? 1 : 0)) return null;
+  if (spare > (way.length >= 4 ? 1 : 0)) return no('check:spare');
   const room = narrowest(L, way);
-  if (room < (spec.window || WINDOW)) return null;
-  if (spec.roomMax && room > spec.roomMax) return null;   // a single move that can wait is no timing
+  if (room < (spec.window || WINDOW)) return no('check:window');
+  if (spec.roomMax && room > spec.roomMax) return no('check:roomMax');   // a single move that can wait is no timing
   const k = slack(L, way);
-  if (k < spec.minSlack) return null;
+  if (k < spec.minSlack) return no('check:slack');
   const level = {};
   for (const key of ['apple', 'goal', 'ropes', 'buds', 'stars', 'bubbles', 'blowers', 'shrooms', 'thorns', 'burrows']) if (key === 'apple' || key === 'goal' || L[key].length) level[key] = L[key];
   if (L.flip) level.flip = L.flip;
@@ -429,6 +481,9 @@ export function check(L, way0, kinds, spec) {
 // ---------- the pool: candidates with their numbers ----------
 // The simple set for the first places of the first chapter: vines only, one or two moves.
 export const EASY_SPEC = { name: 'easy', things: [], own: [], thorns: 0, minSlack: 0.7, window: THRESHOLDS.window(0), seed: 111, easy: true, starts: ['swing', 'swing', 'swing', 'hang', 'vee', 'loose'] };
+// The set of one move for the first places of the first chapter: one vine, the apple already swinging, one cut at the
+// right moment, a window of 0.3 to 0.7 s (there are swings enough for two or three tries). `luck` is not limited here.
+export const ONE_SPEC = { name: 'one', things: [], own: [], thorns: 0, minSlack: 0.6, window: 0.3, roomMax: 0.7, seed: 131, easy: true, shortest: 36, moves: 1, starts: ['swing'], events: [1, 1] };
 // The middle set, for the gap between easy and the built levels: few moves, wide windows, stars on the way.
 // chapter 1: one timed move (a swing, a bubble) or two moves with a window of half a second; chapters 2 and 3: two
 // moves, one of them the chapter's new thing.
@@ -445,10 +500,14 @@ const emptyL = () => ({ apple: null, goal: FAR, ropes: [], buds: [], stars: [], 
 const toL = (level) => ({ ...emptyL(), ...copy(level) });
 const mustMin = (way) => (way.length >= 4 ? way.length - 1 : way.length);
 // the cheap numbers that end a candidate at once (the weakest of what any place asks)
-function giveUp(c, way, easy) {
+let LAST = '';
+function giveUp(c, way, easy, ownSet = false) {
   const T = THRESHOLDS;
-  return (r) => (!easy && (r.luck > T.luck(c) || r.lazy)) || r.must === null || r.must < mustMin(way)
-    || (r.aim !== null && (r.aim < T.aim || r.aimWin < T.aimWin)) || r.time > T.time || r.wait > T.wait;
+  const why = (r) => (ownSet && !r.kinds.split(' ').includes(OWN_EVENT[CHAPTERS[c].own[0]]) ? 'no-own' : null)
+    || (!easy && r.luck > T.luck(c) ? 'luck' : null) || (!easy && r.lazy ? 'lazy' : null) || (r.must === null ? 'must-null' : null)
+    || (r.must < mustMin(way) ? 'must' : null) || (r.aim !== null && r.aim < T.aim ? 'aim' : null) || (r.aim !== null && r.aimWin < T.aimWin ? 'aimWin' : null)
+    || (r.time > T.time ? 'time' : null) || (r.wait > T.wait ? 'wait' : null);
+  return (r) => { LAST = why(r); return !!LAST; };
 }
 // a thorn on the way of the plan that wins with fewer moves, away from the true way; the level or null
 function block(level, way, plan, rnd) {
@@ -474,33 +533,67 @@ function block(level, way, plan, rnd) {
   }
   return null;
 }
+// a thorn on a way that wins without the chapter's own thing (found by trying: random moves at random times), away
+// from the true way; the level or null
+function blockOwn(level, way, c, rnd) {
+  const L = toL(level), ctx = context(level), ev = OWN_EVENT[CHAPTERS[c].own[0]], uni = [...new Set(universe(level))];
+  const bare = (sc) => { const r = run(ctx, sc); return r.won && !r.g.events.some((e) => e.type === ev); };
+  let found = null;
+  for (let n = 0; n < 2500 && !found; n++) {
+    const len = 1 + Math.floor(rnd() * Math.min(4, way.length + 1)), left = [...uni], script = [];
+    let t = 0;
+    for (let k = 0; k < len && left.length; k++) {
+      t += k ? 0.3 + rnd() * 2.2 : 0.3 + rnd() * 3;
+      script.push([R(t), left.splice(Math.floor(rnd() * left.length), 1)[0]]);
+    }
+    if (bare(script)) found = script;
+  }
+  if (!found) return no('blockOwn:no-bare-win');
+  for (let k = found.length - 1; k >= 0; k--) { const less = found.filter((_, i) => i !== k); if (less.length && bare(less)) found = less; }
+  const mine = sim(L, way, 20).path, theirs = sim(L, found, 20).path;
+  for (let tries = 0; tries < 60; tries++) {
+    const i = Math.floor((0.1 + rnd() * 0.85) * (theirs.length / 2));
+    if (tryThorn(L, mine, R(theirs[i * 2]), R(theirs[i * 2 + 1]), rnd)) {
+      const out = {};
+      for (const key of ['apple', 'goal', 'ropes', 'buds', 'stars', 'bubbles', 'blowers', 'shrooms', 'thorns', 'burrows']) if (key === 'apple' || key === 'goal' || L[key].length) out[key] = L[key];
+      if (L.flip) out.flip = L.flip;
+      return out;
+    }
+  }
+  return no('blockOwn:no-thorn-place');
+}
 const needLeast = (c) => (c >= 3 ? 3 : c >= 1 ? 2 : 0);
 const bypass = (m, c, way) => m.short && m.short[1] >= 0.1 && m.short[0].length < way.length && way.length >= needLeast(c) && needLeast(c) > 0 && (m.least === null || m.least < needLeast(c));
 // measures a built level; up to three thorns on shorter ways; null when it fails
 function finish(c, spec, lv) {
   let { level, way } = lv;
-  const own = OWNS[c], easy = !!spec.easy;
-  let m = measure(level, way, { own, giveUp: giveUp(c, way, easy) });
+  const own = OWNS[c], easy = !!spec.easy, ownSet = !!spec.ownSet;
+  const meas = () => measure(level, way, { own, giveUp: giveUp(c, way, easy, ownSet) });
+  let m = meas();
+  if (!m) return no('giveUp:' + LAST);
   let added = 0;
   const rnd = rng(hashOf(level));
-  while (m && bypass(m, c, way)) {
-    if (added === 3) return null;
-    const nl = block(level, way, m.short[0], rnd);
-    if (!nl) return null;
+  const lowOwn = () => ownSet && m.own !== null && m.own < THRESHOLDS.own;
+  while (m && (bypass(m, c, way) || lowOwn())) {
+    if (added === 3) return no(lowOwn() ? 'own:three-thorns-not-enough' : 'bypass:three-thorns');
+    const nl = lowOwn() ? blockOwn(level, way, c, rnd) : block(level, way, m.short[0], rnd);
+    if (!nl) return no('block:none');
     const re = check(toL(nl), way, lv.kinds, spec);
-    if (!re) return null;
+    if (!re) return no('block:recheck');
     level = re.level; way = re.way; added++;
-    m = measure(level, way, { own, giveUp: giveUp(c, way, easy) });
+    m = meas();
+    if (!m) return no('giveUp:' + LAST + ':after-thorn');
   }
   return m ? { level, way, kinds: lv.kinds, thorns: added, m } : null;
 }
 const ATTEMPTS = 8000;
+const STOP = { at: Infinity };   // --why: the time to stop
 // one batch of the pool: the same seed gives the same candidates
-function makeBatch(c, batch, count, easy, mid) {
+function makeBatch(c, batch, count, easy, mid, ownSet, one) {
   const variant = mid ? MIDS[c][batch % MIDS[c].length] : null;
-  const spec = easy ? EASY_SPEC : mid ? { ...CHAPTERS[c], ...variant, seed: CHAPTERS[c].seed + 31 } : CHAPTERS[c], rnd = rng(spec.seed * 1009 + batch * 7 + 1), out = [];
-  for (let n = 0; n < ATTEMPTS && out.length < count; n++) {
-    const events = mid ? variant.events[0] + Math.floor(rnd() * (variant.events[1] - variant.events[0] + 1)) : easy ? (rnd() < 0.6 ? 1 : 2) : 2 + Math.floor(rnd() * 4);
+  const spec = one ? ONE_SPEC : easy ? EASY_SPEC : mid ? { ...CHAPTERS[c], ...variant, seed: CHAPTERS[c].seed + 31 } : ownSet ? { ...CHAPTERS[c], ownSet: true, need: CHAPTERS[c].own[0], seed: CHAPTERS[c].seed + 57 } : CHAPTERS[c], rnd = rng(spec.seed * 1009 + batch * 7 + 1), out = [];
+  for (let n = 0; n < ATTEMPTS && out.length < count && Date.now() < STOP.at; n++) {
+    const events = one ? 1 : mid ? variant.events[0] + Math.floor(rnd() * (variant.events[1] - variant.events[0] + 1)) : easy ? (rnd() < 0.6 ? 1 : 2) : 2 + Math.floor(rnd() * 4);
     const lv = build(spec, rnd, events);
     const got = lv && finish(c, spec, lv);
     if (got) out.push(got);
@@ -513,18 +606,20 @@ function handNumbers(c) {
   for (let i = 0; i < c; i++) n += HAND[i].length;
   return HAND[c].map((level, i) => { const way = SOLUTIONS[n + i] || []; return { hand: i, level, way, m: measure(level, way, { own: OWNS[c] }) }; });
 }
-const file = (task) => `${POOL}/${task.hand ? 'hand' + task.c : (task.easy ? 'easy' : task.mid ? 'mid' + task.c : 'ch' + task.c) + '/b' + task.batch}.json`;
-function runTask(t) { return t.hand ? handNumbers(t.c) : makeBatch(t.c, t.batch, t.count, t.easy, t.mid); }
+const file = (task) => `${POOL}/${task.hand ? 'hand' + task.c : (task.one ? 'one' : task.easy ? 'easy' : task.mid ? 'mid' + task.c : task.own ? 'own' + task.c : 'ch' + task.c) + '/b' + task.batch}.json`;
+function runTask(t) { return t.hand ? handNumbers(t.c) : makeBatch(t.c, t.batch, t.count, t.easy, t.mid, t.own, t.one); }
 
 // tasks done in `jobs` child processes; the results are kept in files, so what is there is not made again
 async function runTasks(tasks, jobs, log) {
   const todo = tasks.filter((t) => !fs.existsSync(file(t)));
   log(`${tasks.length - todo.length} of ${tasks.length} tasks are in ${POOL} already`);
   let next = 0, done = 0;
+  const kids = [];   // the worker that gets the last result was never told to stop: it stayed (and the parent with it)
   await new Promise((resolve, reject) => {
     if (!todo.length) return resolve();
     for (let w = 0; w < Math.min(jobs, todo.length); w++) {
       const child = fork(fileURLToPath(import.meta.url), ['--worker']);
+      kids.push(child);
       const give = () => { if (next < todo.length) child.send(todo[next++]); else child.kill(); };
       child.on('message', ({ task, res }) => {
         fs.mkdirSync(file(task).replace(/\/[^/]*$/, ''), { recursive: true });
@@ -535,7 +630,7 @@ async function runTasks(tasks, jobs, log) {
       child.on('error', reject);
       give();
     }
-  });
+  }).finally(() => { for (const k of kids) k.kill(); });
 }
 const load = (task) => JSON.parse(fs.readFileSync(file(task), 'utf8'));
 
@@ -546,21 +641,35 @@ export function arrange(c, entries) {
   const T = THRESHOLDS, intro = (e) => e.hand !== undefined && (e.level.hint || e.hand === 0);
   const intros = entries.filter(intro).sort((a, b) => a.hand - b.hand);
   const out = new Array(CHAPTER).fill(null);
-  intros.forEach((e, i) => { out[i] = { ...e, place: i, intro: true }; });
+  // an introduction stands where it fits the curve, after the first one (the first chapter: from its place
+  // FIRST.places on), and what it shows is not met before it: the bubbles are not before the bubble's lesson
+  let popAt = null;
+  intros.forEach((e, i) => {
+    let p = i;
+    if (c === 0 && i > 0) {
+      const spots = [];
+      for (let q = FIRST.places; q < FIRST.places + 4; q++) if (!out[q] && !breather(c, q)) spots.push(q);
+      p = spots.sort((a, b) => Math.abs(e.m.hard - target(c, a)) - Math.abs(e.m.hard - target(c, b)))[0];
+    }
+    out[p] = { ...e, place: p, intro: true };
+    if (e.level.bubbles && e.level.bubbles.length && popAt === null) popAt = p;
+  });
   const free = entries.filter((e) => !intro(e) && e.m);
   const used = new Set(), kindsOf = sameOf;
   const isOwn = (e) => c === 0 || (e.m.own !== null && e.m.own >= T.own);
   const places = [];
-  for (let p = intros.length; p < CHAPTER; p++) places.push(p);
+  for (let p = 0; p < CHAPTER; p++) if (!out[p]) places.push(p);
   // relax: 0 all the rules; 1 not the share of levels with the new thing; 2 not "the same" either; 3 not the place's `least`
   const ok = (e, p, relax = 0) => {
     if (used.has(e)) return false;
+    if (c === 0 && e.level.bubbles && e.level.bubbles.length && (popAt === null || p < popAt)) return false;
     const bad = vices(e.m, { chapter: c, place: p });
     if (bad.length && !(relax >= 3 && bad.every((v) => v === 'least'))) return false;
     if (c === 0 && p < EASY.places && e.way.length > 2) return false;
     if (relax < 2) {
       const same = out.filter((o) => o && kindsOf(o) === kindsOf(e));
       if (same.length >= SAME_MOST(c) || same.some((o) => Math.abs(o.place - p) < SAME_GAP(c))) return false;
+      if (c >= 1 && out.filter((o) => o && o.m.kinds === e.m.kinds).length >= KINDS_MOST) return false;
     }
     if (relax < 1 && !isOwn(e) && out.filter((o) => o && !isOwn(o)).length >= CHAPTER - T.ownLevels) return false;
     return true;
@@ -604,10 +713,22 @@ function write(all) {
 // node tools/gen.mjs [chapters] [--batches N] [--count K] [--jobs J] [--select]   (--select: only choose from the pool)
 const fmt = (e) => `${String(e.place + 1).padStart(2)} ${e.hand === undefined ? 'b' : 'h'} hard ${String(e.m.hard).padStart(4)} want ${target(e.chapter, e.place).toFixed(2)} off ${e.off === undefined ? '  - ' : String(e.off).padStart(5)} moves ${e.way.length} window ${e.m.room} luck ${e.m.luck} least ${e.m.least} own ${e.m.own}${e.relaxed ? ' RELAXED' + e.relaxed : ''}  ${e.m.kinds}`;
 if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '--worker') {
-  process.on('message', (t) => process.send({ task: t, res: runTask(t) }));
+  process.on('message', (t) => process.send({ task: t, res: runTask(t), why: WHY }));
 } else if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2), opt = (name, d) => { const i = args.indexOf(name); if (i < 0) return d; const v = Number(args[i + 1]); args.splice(i, 2); return v; };
-  const batches = opt('--batches', 40), count = opt('--count', 3), jobs = opt('--jobs', 3), easyBatches = opt('--easy', 12), midBatches = opt('--mid', 0);
+  const ownBatches = opt('--own', 0), whyC = args.includes('--why') ? (() => { const i = args.indexOf('--why'); const r = [Number(args[i + 1]), Number(args[i + 2]), args[i + 3]]; args.splice(i, args[i + 3] ? 4 : 3); return r; })() : null;
+  const oneBatches = opt('--one', 0), batches = opt('--batches', 40), count = opt('--count', 3), jobs = opt('--jobs', 3), easyBatches = opt('--easy', 12), midBatches = opt('--mid', 0);
+  if (whyC) {
+    // node tools/gen.mjs --why CHAPTER SECONDS [own]: where the candidates of a chapter die, by step
+    const [wc, secs, ownSet] = whyC;
+    STOP.at = Date.now() + secs * 1000;
+    let got = 0;
+    for (let b = 900; Date.now() < STOP.at; b++) got += makeBatch(wc - 1, b, 1000, false, false, ownSet === 'own', ownSet === 'one').length;
+    const rows = Object.entries(WHY).sort((a, b) => b[1] - a[1]);
+    console.log(`chapter ${wc}${ownSet ? ' own set' : ''}: ${got} kept in ${secs} s`);
+    for (const [k, v] of rows) console.log(String(v).padStart(8), k);
+    process.exit(0);
+  }
   const selectOnly = args.includes('--select');
   const only = args.filter((a) => /^\d+$/.test(a)).map(Number);
   const chapters = only.length ? only.map((n) => n - 1) : CHAPTERS.map((_, c) => c);
@@ -617,8 +738,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '-
     for (const c of chapters) {
       tasks.push({ hand: true, c });
       for (let b = 0; b < batches; b++) tasks.push({ c, batch: b, count });
+      if (c >= 1) for (let b = 0; b < ownBatches; b++) tasks.push({ c, batch: b, count, own: true });
     }
     for (const c of chapters) if (c < MIDS.length) for (let b = 0; b < midBatches; b++) tasks.push({ c, batch: b, count, mid: true });
+    if (chapters.includes(0)) for (let b = 0; b < oneBatches; b++) tasks.push({ c: 0, batch: b, count, one: true });
     if (chapters.includes(0)) for (let b = 0; b < easyBatches; b++) tasks.push({ c: 0, batch: b, count, easy: true });
     await runTasks(tasks, jobs, log);
   }
@@ -626,7 +749,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '-
   for (const c of only.length ? chapters : CHAPTERS.map((_, k) => k)) {
     const entries = [...load({ hand: true, c }).map((h) => ({ ...h, kinds: h.m.kinds }))];
     for (let b = 0; fs.existsSync(file({ c, batch: b })); b++) entries.push(...load({ c, batch: b }));
+    if (c >= 1) for (let b = 0; fs.existsSync(file({ c, batch: b, own: true })); b++) entries.push(...load({ c, batch: b, own: true }));
     if (c < MIDS.length) for (let b = 0; fs.existsSync(file({ c, batch: b, mid: true })); b++) entries.push(...load({ c, batch: b, mid: true }));
+    if (c === 0) for (let b = 0; fs.existsSync(file({ c, batch: b, one: true })); b++) entries.push(...load({ c, batch: b, one: true }));
     if (c === 0) for (let b = 0; fs.existsSync(file({ c, batch: b, easy: true })); b++) entries.push(...load({ c, batch: b, easy: true }));
     const placed = arrange(c, entries).map((e) => e && { ...e, chapter: c });
     const holes = placed.filter((e) => !e).length;
