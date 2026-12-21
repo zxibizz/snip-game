@@ -1,0 +1,325 @@
+#!/usr/bin/env node
+// Measures how a level goes for a person, on model players, instead of counting moves (`hard` in tools/gen.mjs).
+//
+//   node tools/measure.mjs                 every level, as a table
+//   node tools/measure.mjs 46 47           only these (numbers from 1)
+//   node tools/measure.mjs --json out.json an array of objects (number, chapter, hand-made or built, the numbers)
+//   JOBS=3 node tools/measure.mjs          processes (worker threads), 3 by default; the numbers do not depend on it
+//
+// Everything runs on fixed seeds (taken from the level itself), so the same level gives the same numbers.
+// The players:
+// - a random tapper (CLICKS games): the first move 0.3–1 s after the start, then pauses with a mean of 0.8 s (not
+//   under 0.15), every move chosen at random among those possible now. `luck` is the share of wins, `luckFull` of
+//   wins with all stars; `lazy` tells whether cutting every vine at once wins (`lazyFull`: with all stars);
+// - a learner (PLAYERS of them): keeps a plan [seconds, move], at first an empty one. Before a try it thinks of
+//   VARIANTS changes of the plan (a move shifted with the moves after it, replaced, added, dropped), imagines each
+//   with every move 0.125 s (sigma) off, plays the best one for real with a finger 0.05 s (sigma) off, and keeps
+//   it if it is not worse than the plan was. `tries`, `triesFull`: tries up to the first win (at most TRIES) and up
+//   to all stars (at most TRIES_FULL), the median and the 80th percentile — a player who got there never counts as
+//   the limit + 1, `never` / `neverFull` is their share; `minutes`: how long a learner spends on average (the
+//   length of the tries plus a second to start over), `minutesFull` up to all stars;
+// - what a player has to think of: `moves`, the median number of moves in the learners' wins once the moves that
+//   changed nothing are dropped (as in solve.mjs, but by the win); `least`, the fewest moves (pruned) that at least
+//   a tenth of the learners win with or with fewer; `own`, the share of those wins in which the chapter's new
+//   thing worked (puff, bounce, burrow, flip; none in the garden);
+// - the accuracy needed: `aim` / `aimWin`, the share of replays of the level's way that get all stars / the win
+//   when every move is 0.1 s (sigma) off and the moves after it come late with it; `room`, `narrowest` of solve.mjs;
+// - boredom: `time` of the way in seconds, `wait` its longest stretch with no move and no event;
+// - `kinds`: the moves and events of the way in order (without stars).
+import os from 'node:os';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Worker, isMainThread, parentPort } from 'node:worker_threads';
+import fs from 'node:fs';
+import { Game, act, movesOf, normalize, DT } from '../public/core.js';
+import { narrowest } from './solve.mjs';
+
+export const CLICKS = 300, PLAYERS = 40, VARIANTS = 6, AIMS = 200;
+export const TRIES = 40, TRIES_FULL = 80;
+const LIMIT = 14;        // seconds a game may take (as in solve.mjs)
+const TAIL = 6;          // seconds a plan is waited out after its last move (a way is never longer than 5 s after its last move)
+const CLICK_TAIL = 6;    // the same for a tapper with nothing left to tap
+const THINK = 0.125, FINGER = 0.05, AIM = 0.1;   // sigmas of the time errors, seconds
+const OWN = { puff: 'puff', bounce: 'bounce', burrow: 'burrow', flip: 'flip' };
+const KINDS = new Set(['cut', 'puff', 'pop', 'flip', 'grab', 'bubble', 'bounce', 'burrow']);
+
+function rng(seed) {
+  let s = seed >>> 0;
+  return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const normal = (r) => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
+function hash(level) {
+  let h = 2166136261;
+  const s = JSON.stringify(level);
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+const seeded = (base, ...k) => rng((base ^ Math.imul(k.reduce((a, b) => Math.imul(a, 31) + b + 1, 7), 0x9e3779b1)) >>> 0);
+
+// A copy of a game with everything in it (the level itself is shared).
+function copy(v, key) {
+  if (key === 'level' || v === null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map((x) => copy(x));
+  if (ArrayBuffer.isView(v)) return v.slice();
+  const c = Object.create(Object.getPrototypeOf(v));
+  for (const k of Object.keys(v)) c[k] = copy(v[k], k);
+  return c;
+}
+// One step of a game, noting how near the apple came to the stars not yet picked up and to the hedgehog.
+function advance(g, st) {
+  g.step();
+  const a = g.apple, goal = g.level.goal;
+  for (let k = 0; k < g.stars.length; k++) {
+    if (g.stars[k].got) continue;
+    const d = (a.x - g.stars[k].x) ** 2 + (a.y - g.stars[k].y) ** 2;
+    if (d < st.near[k]) st.near[k] = d;
+  }
+  const d = (a.x - goal.x) ** 2 + (a.y - goal.y) ** 2;
+  if (d < st.goal) st.goal = d;
+}
+// Before its first move every play of a level is the same, so the games are started from the saved ones: a level's
+// context keeps the game as it is every CHECK steps while nothing is done.
+const CHECK = 6;
+export function context(level) {
+  const g = new Game(level, { visual: false });
+  return { level, g, st: { near: g.stars.map(() => Infinity), goal: Infinity }, saved: [{ t: 0, g: copy(g), st: { near: g.stars.map(() => Infinity), goal: Infinity } }] };
+}
+function start(ctx, first) {
+  let last = ctx.saved[ctx.saved.length - 1];
+  while (last.t + CHECK * DT <= first - 1e-9 && !ctx.g.over && last.t < LIMIT) {
+    for (let i = 0; i < CHECK; i++) advance(ctx.g, ctx.st);
+    last = { t: ctx.g.t, g: copy(ctx.g), st: { near: [...ctx.st.near], goal: ctx.st.goal } };
+    ctx.saved.push(last);
+  }
+  let k = ctx.saved.length - 1;
+  while (k > 0 && ctx.saved[k].t > first - 1e-9) k--;
+  const c = ctx.saved[k];
+  return { g: copy(c.g), st: { near: [...c.st.near], goal: c.st.goal } };
+}
+
+// Plays a script [[t, move]] (sorted); the same value as `play` in solve.mjs: 1000 for the hedgehog, 100 a star, minus
+// how far the apple stayed from what it missed, minus one for a move. Stops when the game is over, or TAIL seconds
+// after the last move, and keeps the game for its events.
+export function run(ctx, script) {
+  const { g, st } = start(ctx, script.length ? script[0][0] : 0), stars = g.stars;
+  let i = 0;
+  const end = Math.min(LIMIT, (script.length ? script[script.length - 1][0] : 0) + TAIL);
+  while (!g.over && g.t < end) {
+    while (i < script.length && script[i][0] <= g.t + 1e-9) act(g, script[i++][1]);
+    advance(g, st);
+  }
+  const won = g.state === 'won';
+  let miss = won ? 0 : Math.sqrt(st.goal);
+  for (let k = 0; k < stars.length; k++) if (!stars[k].got) miss += Math.sqrt(st.near[k]);
+  return { g, won, full: won && g.got === stars.length, value: (won ? 1000 : 0) + g.got * 100 - miss * 10 - script.length, time: g.t, stars: g.got };
+}
+const tidy = (s) => s.map(([t, m]) => [t, m]).sort((a, b) => a[0] - b[0]);
+
+// what can be tried: the same as in solve.mjs (a vine of a bud can be cut too, a blower or the weathercock again)
+export function universe(level) {
+  const L = normalize(level), u = [];
+  L.ropes.forEach((_, i) => u.push('r' + i));
+  L.buds.forEach((_, i) => u.push('b' + i));
+  if (L.bubbles.length) u.push('pop');
+  L.blowers.forEach((_, i) => u.push('puff' + i, 'puff' + i, 'puff' + i));
+  if (L.flip) u.push('flip', 'flip');
+  return u;
+}
+
+// ---------- the random tapper ----------
+function tap(level, r) {
+  const g = new Game(level, { visual: false });
+  let at = 0.3 + r() * 0.7, last = 0;
+  while (!g.over && g.t < LIMIT) {
+    if (g.t >= at) {
+      const m = movesOf(g);
+      if (m.length) { act(g, m[Math.floor(r() * m.length)]); last = g.t; }
+      at = g.t + Math.max(0.15, -0.8 * Math.log(1 - r()));
+    } else if (g.t > last + CLICK_TAIL && !movesOf(g).length) break;
+    g.step();
+  }
+  return { won: g.state === 'won', full: g.state === 'won' && g.got === g.stars.length };
+}
+
+// ---------- the learner ----------
+function variant(plan, uni, r) {
+  const q = plan.map((x) => [...x]), k = Math.floor(r() * q.length), what = q.length ? r() : 0.8;
+  if (what < 0.55) {
+    const d = (r() * 2 - 1) * (r() < 0.75 ? 0.15 : 1), least = (k ? q[k - 1][0] + 0.05 : 0) - q[k][0];
+    for (let i = k; i < q.length; i++) q[i][0] += Math.max(d, least);
+  } else if (what < 0.7) q[k][1] = uni[Math.floor(r() * uni.length)];
+  else if (what < 0.87 && q.length < 9) q.push([r() * 8, uni[Math.floor(r() * uni.length)]]);
+  else if (q.length > 1 || what >= 0.87) q.splice(k, 1);
+  return tidy(q);
+}
+const off = (plan, sigma, r) => tidy(plan.map(([t, m]) => [Math.max(0, t + sigma * normal(r)), m]));
+
+// the moves of a script that were not needed for the win are dropped
+function prune(ctx, script) {
+  let s = script;
+  for (let i = s.length - 1; i >= 0; i--) {
+    const cut = s.filter((_, k) => k !== i);
+    if (run(ctx, cut).won) s = cut;
+  }
+  return s;
+}
+
+function learn(ctx, uni, seed, own) {
+  const r = seeded(seed, 2);
+  let plan = [], cur = run(ctx, []).value;
+  const out = { win: 0, full: 0, secs: 0, secsTries: 0, secsWin: 0, secsFull: 0, moves: null, own: null };
+  for (let n = 1; n <= TRIES_FULL; n++) {
+    let best = null;
+    for (let v = 0; v < VARIANTS; v++) {
+      const cand = variant(plan, uni, r), value = run(ctx, off(cand, THINK, r)).value;
+      if (!best || value > best.value) best = { cand, value };
+    }
+    const played = off(best.cand, FINGER, r), res = run(ctx, played);
+    out.secs += res.time + 1;
+    if (n === TRIES) out.secsTries = out.secs;
+    if (res.value >= cur) { plan = best.cand; cur = res.value; }
+    if (res.won && !out.win) {
+      out.win = n; out.secsWin = out.secs;
+      const s = prune(ctx, played);
+      out.moves = s.length;
+      if (own) out.own = run(ctx, s).g.events.some((e) => e.type === own);
+    }
+    if (res.full) { out.full = n; out.secsFull = out.secs; break; }
+  }
+  return out;
+}
+
+// median and 80th percentile (nearest rank) of a list
+const median = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : null; };
+const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.max(0, Math.ceil(p * s.length) - 1)] : null; };
+const round = (x, d = 2) => (x === null || x === undefined || !Number.isFinite(x) ? x : Math.round(x * 10 ** d) / 10 ** d);
+
+// ---------- the way ----------
+// how the way goes: its moves and events in order, the time, the longest stretch with nothing happening
+function trace(level, way) {
+  const g = new Game(level, { visual: false }), kinds = [], marks = [0];
+  let i = 0, seen = 0;
+  while (!g.over && g.t < LIMIT) {
+    while (i < way.length && way[i][0] <= g.t + 1e-9) act(g, way[i++][1]);
+    g.step();
+    for (; seen < g.events.length; seen++) {
+      const e = g.events[seen];
+      marks.push(g.t);
+      if (KINDS.has(e.type)) kinds.push(e.type);
+    }
+  }
+  marks.push(g.t);
+  let wait = 0;
+  for (let k = 1; k < marks.length; k++) wait = Math.max(wait, marks[k] - marks[k - 1]);
+  return { won: g.state === 'won', time: g.t, wait, kinds: kinds.join(' ') };
+}
+// the way played by a hand that is off at every move, the moves after it late with it
+function aim(ctx, way, r) {
+  let win = 0, full = 0;
+  for (let n = 0; n < AIMS; n++) {
+    let d = 0, prev = 0;
+    const s = way.map(([t, m], k) => {
+      d += AIM * normal(r);
+      const at = Math.max(k ? prev + 0.05 : 0, t + d);
+      d = at - t; prev = at;
+      return [at, m];
+    });
+    const v = run(ctx, s);
+    if (v.won) win++;
+    if (v.full) full++;
+  }
+  return [full / AIMS, win / AIMS];
+}
+
+export function measure(level, way, { own = null, clicks = CLICKS, players = PLAYERS } = {}) {
+  const seed = hash(level), uni = universe(level), ctx = context(level), res = {};
+  const one = own ? OWN[own] : null;
+
+  const rt = seeded(seed, 1);
+  let luck = 0, luckFull = 0;
+  for (let n = 0; n < clicks; n++) { const v = tap(level, rt); if (v.won) luck++; if (v.full) luckFull++; }
+  res.luck = round(luck / clicks); res.luckFull = round(luckFull / clicks);
+  const lazy = run(ctx, normalize(level).ropes.map((_, i) => [0.3, 'r' + i]));
+  res.lazy = lazy.won; res.lazyFull = lazy.full;
+
+  const ls = [];
+  for (let p = 0; p < players; p++) ls.push(learn(ctx, uni, seed + p * 7919, one));
+  const tries = ls.map((l) => (l.win || TRIES + 1) > TRIES ? TRIES + 1 : l.win);
+  const triesFull = ls.map((l) => l.full || TRIES_FULL + 1);
+  res.tries = { med: median(tries), p80: pct(tries, 0.8) };
+  res.triesFull = { med: median(triesFull), p80: pct(triesFull, 0.8) };
+  res.never = round(tries.filter((t) => t > TRIES).length / players);
+  res.neverFull = round(triesFull.filter((t) => t > TRIES_FULL).length / players);
+  const mv = ls.filter((l) => l.moves !== null).map((l) => l.moves).sort((a, b) => a - b);
+  res.moves = median(mv);
+  res.least = null;
+  for (const m of [...new Set(mv)]) if (mv.filter((x) => x <= m).length >= 0.1 * players) { res.least = m; break; }
+  const wins = ls.filter((l) => l.own !== null);
+  res.own = one && wins.length ? round(wins.filter((l) => l.own).length / wins.length) : null;
+  res.minutes = round(ls.reduce((a, l) => a + (l.win && l.win <= TRIES ? l.secsWin : l.secsTries || l.secs), 0) / players / 60, 3);
+  res.minutesFull = round(ls.reduce((a, l) => a + (l.full ? l.secsFull : l.secs), 0) / players / 60, 3);
+
+  if (way && way.length) {
+    const t = trace(level, way);
+    [res.aim, res.aimWin] = aim(ctx, way, seeded(seed, 3)).map((x) => round(x));
+    res.room = narrowest(level, way);
+    res.time = round(t.time, 1); res.wait = round(t.wait, 2); res.kinds = t.kinds; res.way = t.won;
+  } else Object.assign(res, { aim: null, aimWin: null, room: null, time: null, wait: null, kinds: '', way: false });
+  return res;
+}
+
+// ---------- the command line ----------
+const cell = (v, w) => String(v === null || v === undefined ? '-' : v === Infinity ? 'any' : v).padStart(w);
+const pc = (v) => (v === null ? '-' : Math.round(v * 100) + '%');
+function line(r) {
+  const t = (x) => (x ? `${x.med}/${x.p80}` : '-');
+  return [cell(r.n, 3), cell(r.chapter, 2), r.source === 'hand' ? 'h' : 'b', cell(pc(r.luck), 5), cell(pc(r.luckFull), 5), r.lazy ? (r.lazyFull ? ' F' : ' w') : ' -',
+    cell(t(r.tries), 7), cell(pc(r.never), 5), cell(t(r.triesFull), 7), cell(pc(r.neverFull), 5), cell(r.moves, 5), cell(r.least, 5), cell(r.own === null ? null : pc(r.own), 5),
+    cell(pc(r.aim), 5), cell(pc(r.aimWin), 5), cell(r.room, 5), cell(r.time, 5), cell(r.wait, 5), cell(r.minutes, 6), cell(r.minutesFull, 6), '  ' + r.kinds].join(' ');
+}
+const HEAD = '  # ch s  luck  lkFul lz   tries  never  trFull  nevFu moves least   own   aim aimWn  room  time  wait  min  minFl  kinds';
+
+// the chapter's own thing, by the chapter's number
+const OWNS = [null, 'puff', 'bounce', 'burrow', 'flip'];
+
+async function levels(dir) {
+  const { LEVELS, WAYS, HAND, CHAPTER } = await import(pathToFileURL(dir + '/public/levels.js'));
+  return LEVELS.map((level, i) => {
+    const chapter = Math.floor(i / CHAPTER);
+    return { level, way: WAYS[i], n: i + 1, chapter: chapter + 1, source: i % CHAPTER < HAND[chapter].length ? 'hand' : 'built', own: OWNS[chapter] };
+  });
+}
+
+if (isMainThread) {
+  if (process.argv[1] === fileURLToPath(import.meta.url)) {
+    const args = process.argv.slice(2), at = args.indexOf('--json'), json = at >= 0 ? args[at + 1] : null;
+    if (at >= 0) args.splice(at, 2);
+    const only = args.map(Number).filter((n) => n > 0);
+    const dir = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
+    const all = (await levels(dir)).filter((l) => !only.length || only.includes(l.n));
+    const jobs = Math.max(1, Math.min(all.length, Number(process.env.JOBS) || 3, os.cpus().length));
+    const results = new Array(all.length), workers = [];
+    let next = 0, done = 0, shown = 0;
+    const t0 = Date.now();
+    console.log(HEAD);
+    await new Promise((resolve, reject) => {
+      for (let w = 0; w < jobs; w++) {
+        const worker = new Worker(fileURLToPath(import.meta.url));
+        workers.push(worker);
+        const give = () => { if (next < all.length) worker.postMessage({ i: next, item: all[next++] }); else worker.terminate(); };
+        worker.on('message', ({ i, res }) => {
+          results[i] = { n: all[i].n, chapter: all[i].chapter, source: all[i].source, ...res };
+          // rows come out in the order of levels, whichever process was first
+          while (shown < all.length && results[shown]) console.log(line(results[shown++]));
+          if (++done === all.length) resolve(); else give();
+        });
+        worker.on('error', reject);
+        give();
+      }
+    });
+    for (const w of workers) w.terminate();
+    console.log(`${all.length} levels, ${((Date.now() - t0) / 1000).toFixed(1)} s, ${jobs} processes`);
+    if (json) fs.writeFileSync(json, JSON.stringify(results, null, 1) + '\n');
+  }
+} else {
+  parentPort.on('message', ({ i, item }) => parentPort.postMessage({ i, res: measure(item.level, item.way, { own: item.own }) }));
+}
