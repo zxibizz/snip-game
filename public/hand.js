@@ -12,9 +12,10 @@
 //   flip: [x, y]                      the weathercock: a tap turns the pull of the earth over
 //   hint: 'swipe' | 'pop' | 'puff' | 'flip'   a hand shows the move until the level is done once
 //
-// A chapter is CHAPTER levels: first the hand-made ones below (HAND), which bring the chapter's new thing in where
-// it cannot go wrong, then the ones built by tools/gen.mjs (levels-gen.js), easier first. A new chapter goes at the
-// end: the saved stars are kept by a level's number.
+// A chapter is CHAPTER levels: the hand-made ones below (HAND) bring the chapter's new thing in where it cannot go
+// wrong; tools/gen.mjs puts them in order with the ones it builds (levels-gen.js, levels.js), the intro ones first and
+// the others by the curve of difficulty, and leaves out those that are unfit. A new chapter goes at the end: the
+// saved stars are kept by a level's number.
 // After changing a hand-made level run `node tools/solve.mjs`: it finds the way to three stars again
 // (solutions.js); the built levels carry their way with them. The tests fail for a level that has no way or whose
 // moments are too tight.

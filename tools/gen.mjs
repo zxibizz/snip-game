@@ -19,19 +19,71 @@
 // Out of many candidates a chapter takes the most different ones (start and order of things), easier first.
 // The seeds are fixed: the same code builds the same levels. After a change of the physics (core.js) run it again.
 import fs from 'node:fs';
+import os from 'node:os';
+import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Game, act, segDist, W, H, DT, APPLE_R, EAT_R, BUBBLE_R, BURROW_R } from '../public/core.js';
 import { play, slack, centre, narrowest, WINDOW } from './solve.mjs';
 import { HAND, CHAPTER } from '../public/hand.js';
+import { SOLUTIONS } from '../public/solutions.js';
+import { measure, run, context } from './measure.mjs';
 
 const FILE = fileURLToPath(new URL('../public/levels-gen.js', import.meta.url));
+// ---------- what a level must be (tools/measure.mjs numbers; the tests take these too) ----------
+export const THRESHOLDS = {
+  // "it plays itself": the share of random tappers that win, the fewest moves a tenth of the learners win with
+  luck: (c) => (c === 0 ? 0.45 : 0.25),
+  least: (c, place) => (c === 0 ? 0 : c >= 3 && place >= 16 ? 3 : 2),
+  // "tedious": accuracy of the way, the room of its tightest move, the time, the wait, the learners who never win
+  aim: 0.75, aimWin: 0.8, window: (c) => (c === 0 ? 0.26 : 0.24), time: 8, wait: 3, never: 0.3, neverFull: 0.5,
+  // the chapter's new thing: `own` at least this in at least ownLevels of the chapter's levels (chapters 2 to 5)
+  own: 0.7, ownLevels: 16,
+};
+// the first places of the first chapter (a child of five) are free of "it plays itself" (luck, lazy, least)
+export const EASY = { chapter: 0, places: 8 };
+// the curve of `hard`: [at the first place, at the last place] of each chapter (the first chapter: from its place
+// FIRST.places + 1 on; its first FIRST.places places go from FIRST.from to FIRST.to, one move each). Every REST_EVERY-th place
+// (6, 12, 18; not the last one, not in the first chapter's first places) is a breather REST lower, but not under FLOOR
+// (no level of two moves is easier than that by this measure); a level may be TOLERANCE off its place.
+export const CURVE = [[1.5, 2.5], [1.6, 3.0], [1.8, 3.3], [2.1, 3.6], [2.4, 3.9]];
+export const FIRST = { places: 8, from: 0, to: 0.8 };
+export const REST = 0.7, REST_EVERY = 6, TOLERANCE = 0.3, FLOOR = 1.5;
+export const breather = (c, place) => place % REST_EVERY === REST_EVERY - 1 && place < CHAPTER - 1 && !(c === 0 && place < FIRST.places);
+export function target(c, place) {
+  if (c === 0 && place < FIRST.places) return FIRST.from + ((FIRST.to - FIRST.from) * place) / (FIRST.places - 1);
+  const k = c === 0 ? FIRST.places : 0, base = CURVE[c][0] + ((CURVE[c][1] - CURVE[c][0]) * (place - k)) / (CHAPTER - 1 - k);
+  return breather(c, place) ? Math.max(FLOOR, base - REST) : base;
+}
+// "the same" is the same start of the level and the same kinds of moves and events; not again within SAME_GAP places, at
+// most SAME_MOST times in a chapter
+export const SAME_GAP = (c) => (c === 0 ? 3 : 6), SAME_MOST = (c) => (c === 0 ? 5 : 2);
+export const sameOf = (e) => `${Array.isArray(e.kinds) ? e.kinds[0] : 'hand'}|${e.m.kinds}`;
+// the names of the thresholds a level (the numbers of measure.mjs) does not hold; intro: a hand-made level that brings
+// something new in (free of "it plays itself"); place: from 0, where it stands in its chapter
+export function vices(m, { chapter: c, place = 0, intro = false }) {
+  const T = THRESHOLDS, v = [], free = intro || (c === EASY.chapter && place < EASY.places);
+  if (!m || !m.way) return ['way'];
+  if (!free) {
+    if (m.luck > T.luck(c)) v.push('luck');
+    if (m.lazy) v.push('lazy');
+    if (T.least(c, place) && (m.least === null || m.least < T.least(c, place))) v.push('least');
+  }
+  if (m.aim < T.aim) v.push('aim');
+  if (m.aimWin < T.aimWin) v.push('aimWin');
+  if (m.room !== null && m.room < T.window(c)) v.push('window');   // no room (null, was Infinity): the first move may wait
+  if (m.time > T.time) v.push('time');
+  if (m.wait > T.wait) v.push('wait');
+  if (m.never > T.never) v.push('never');
+  if (m.neverFull > T.neverFull) v.push('neverFull');
+  return v;
+}
 // what a chapter may use besides vines: its own new thing first (it has to be in most of its levels)
 export const CHAPTERS = [
-  { name: 'garden', things: ['bud', 'bubble'], own: [], thorns: 0.5, minSlack: 0.7, window: 0.26, seed: 101 },
-  { name: 'evening', things: ['puff', 'bud', 'bubble'], own: ['puff'], thorns: 0.5, timed: 0.3, minSlack: 0.55, seed: 202 },
-  { name: 'night', things: ['shroom', 'puff', 'bud', 'bubble'], own: ['shroom'], thorns: 0.6, timed: 0.2, minSlack: 0.5, seed: 303 },
-  { name: 'dusk', things: ['burrow', 'shroom', 'puff', 'bud', 'bubble'], own: ['burrow'], thorns: 0.6, timed: 0.2, minSlack: 0.5, seed: 404 },
-  { name: 'sky', things: ['flip', 'burrow', 'shroom', 'puff', 'bud', 'bubble'], own: ['flip'], thorns: 0.6, timed: 0.2, minSlack: 0.5, seed: 505 },
+  { name: 'garden', things: ['bud', 'bubble'], own: [], thorns: 0.5, minSlack: 0.7, window: THRESHOLDS.window(0), seed: 101 },
+  { name: 'evening', things: ['puff', 'bud', 'bubble'], own: ['puff'], thorns: 0.5, timed: 0.3, minSlack: 0.55, window: THRESHOLDS.window(1), seed: 202 },
+  { name: 'night', things: ['shroom', 'puff', 'bud', 'bubble'], own: ['shroom'], thorns: 0.6, timed: 0.2, minSlack: 0.5, window: THRESHOLDS.window(2), seed: 303 },
+  { name: 'dusk', things: ['burrow', 'shroom', 'puff', 'bud', 'bubble'], own: ['burrow'], thorns: 0.6, timed: 0.2, minSlack: 0.5, window: THRESHOLDS.window(3), seed: 404 },
+  { name: 'sky', things: ['flip', 'burrow', 'shroom', 'puff', 'bud', 'bubble'], own: ['flip'], thorns: 0.6, timed: 0.2, minSlack: 0.5, window: THRESHOLDS.window(4), seed: 505 },
 ];
 
 const R = (v) => Math.round(v * 100) / 100;
@@ -89,8 +141,8 @@ const copy = (L) => JSON.parse(JSON.stringify(L));
 // ---------- how a level starts ----------
 function start(spec, rnd) {
   const L = { apple: null, goal: FAR, ropes: [], buds: [], stars: [], bubbles: [], blowers: [], shrooms: [], thorns: [], burrows: [], flip: null };
-  const kinds = ['hang', 'hang', 'vee', 'vee', 'swing', 'swing', 'loose', 'three'];
-  if (spec.things.includes('bubble')) kinds.push('bubbled');
+  const kinds = spec.starts ? [...spec.starts] : ['hang', 'hang', 'vee', 'vee', 'swing', 'swing', 'loose', 'three'];
+  if (!spec.starts && spec.things.includes('bubble')) kinds.push('bubbled');
   const kind = kinds[Math.floor(rnd() * kinds.length)];
   const between = (a, b) => a + rnd() * (b - a);
   for (let tries = 0; tries < 40; tries++) {
@@ -246,9 +298,9 @@ function seat(L, way, cur, rnd) {
   }
   return spots.length ? spots[Math.floor(rnd() * spots.length)] : null;
 }
-function stars(L, way, first, rnd) {
+function stars(L, way, first, rnd, shortest = 90) {
   const s = sim(L, way, 20), n = s.path.length / 2, from = Math.round((first + 0.2) / DT), to = n - Math.round(0.3 / DT);
-  if (s.g.state !== 'won' || to - from < 90) return null;
+  if (s.g.state !== 'won' || to - from < shortest) return null;
   const ok = (x, y, got) => inField(x, y, 0.7, 1.4, 1.2) && clear(L, x, y, 1.15) && L.bubbles.every(([bx, by]) => Math.hypot(bx - x, by - y) > 1.3)
     && Math.hypot(x - L.goal[0], y - L.goal[1] + 0.5) > 2.2 && Math.hypot(x - L.apple[0], y - L.apple[1]) > 1.4 && got.every(([gx, gy]) => Math.hypot(gx - x, gy - y) > 1.7);
   for (let tries = 0; tries < 40; tries++) {
@@ -274,6 +326,19 @@ function segToPath(path, x0, y0, x1, y1) {
   }
   return m;
 }
+// one thorn bar centred at (x, y): kept only if it stays clear of the way, of everything and of the vines; true if put
+function tryThorn(L, wayPath, x, y, rnd) {
+  const between = (a, b) => a + rnd() * (b - a);
+  const deg = [0, 0, 90, 30, -30][Math.floor(rnd() * 5)], half = R(between(0.8, 1.5));
+  const cx = Math.cos(rad(deg)) * half, cy = Math.sin(rad(deg)) * half;
+  if (!inField(x - cx, y - cy, 0.5) || !inField(x + cx, y + cy, 0.5)) return false;
+  if (segToPath(wayPath, x - cx, y - cy, x + cx, y + cy) < APPLE_R + 0.9) return false;
+  const pts = [...things(L), ...L.stars, [L.goal[0], L.goal[1] - 0.5], [L.goal[0], L.goal[1] - 0.5], L.apple];
+  if (pts.some(([px, py], k) => segDist(px, py, px, py, x - cx, y - cy, x + cx, y + cy) < (k >= pts.length - 3 ? 2.8 : 1.25))) return false;
+  if (L.ropes.some(([px, py]) => segDist(px, py, L.apple[0], L.apple[1], x - cx, y - cy, x + cx, y + cy) < 0.6)) return false;
+  L.thorns.push([x, y, deg, half]);
+  return true;
+}
 function thorns(L, way, rnd) {
   const s = sim(L, way, 20), between = (a, b) => a + rnd() * (b - a);
   // where the apple goes when everything is cut at once
@@ -283,15 +348,7 @@ function thorns(L, way, rnd) {
     let x, y;
     if (tries < 25 && lazy.length > 60) { const i = Math.floor(between(40, lazy.length / 2)); x = R(lazy[i * 2] + between(-0.4, 0.4)); y = R(lazy[i * 2 + 1]); }
     else { x = R(between(1.2, 8.8)); y = R(between(3, 15)); }
-    const deg = [0, 0, 90, 30, -30][Math.floor(rnd() * 5)], half = R(between(0.8, 1.5));
-    const cx = Math.cos(rad(deg)) * half, cy = Math.sin(rad(deg)) * half;
-    if (!inField(x - cx, y - cy, 0.5) || !inField(x + cx, y + cy, 0.5)) continue;
-    if (segToPath(s.path, x - cx, y - cy, x + cx, y + cy) < APPLE_R + 0.9) continue;
-    const pts = [...things(L), ...L.stars, [L.goal[0], L.goal[1] - 0.5], [L.goal[0], L.goal[1] - 0.5], L.apple];
-    if (pts.some(([px, py], k) => segDist(px, py, px, py, x - cx, y - cy, x + cx, y + cy) < (k >= pts.length - 3 ? 2.8 : 1.25))) continue;
-    if (L.ropes.some(([px, py]) => segDist(px, py, L.apple[0], L.apple[1], x - cx, y - cy, x + cx, y + cy) < 0.6)) continue;
-    L.thorns.push([x, y, deg, half]);
-    n++;
+    if (tryThorn(L, s.path, x, y, rnd)) n++;
   }
 }
 
@@ -323,7 +380,7 @@ export function build(spec, rnd, events) {
   const goal = seat(L, way, cur, rnd);
   if (!goal) return null;
   L.goal = goal;
-  const got = stars(L, way, way[0][0], rnd);
+  const got = stars(L, way, way[0][0], rnd, spec.easy || spec.fast ? 60 : 90);
   if (!got) return null;
   L.stars = got.map(([x, y]) => [x, y]);
   if (rnd() < spec.thorns) thorns(L, way, rnd);
@@ -339,7 +396,9 @@ export function build(spec, rnd, events) {
 export function check(L, way0, kinds, spec) {
   if (!play(L, way0).full) return null;
   const way = centre(L, way0), v = play(L, way);
-  if (!v.full || v.time > 11 || v.time < 2) return null;
+  if (!v.full || v.time > 11 || v.time < (spec.easy || spec.fast ? 1.2 : 2)) return null;
+  if (spec.moves && way.length !== spec.moves) return null;
+  if (spec.need && !kinds.includes(spec.need)) return null;
   const s = sim(L, way, 20);
   if (!visible(s.path)) return null;
   // the apple does not fly over the weathercock or a blower, at any time of the way
@@ -347,10 +406,18 @@ export function check(L, way0, kinds, spec) {
   if (L.blowers.some(([x, y]) => nearest(s.path, x, y) < 1.1)) return null;
   for (let i = 1; i < way.length; i++) if (way[i][0] - way[i - 1][0] < 0.35) return null;   // two moves at once
   if (play(L, []).won) return null;
-  if (way.length > 1 && play(L, L.ropes.map((_, i) => [0.3, 'r' + i])).full) return null;
-  for (let i = 0; i < way.length; i++) if (play(L, way.filter((_, k) => k !== i)).full) return null;   // a move for nothing
+  if (!spec.easy && play(L, L.ropes.map((_, i) => [0.3, 'r' + i])).won) return null;   // cutting everything at once wins
+  // every move is needed to win; in a way of four moves or more one may be for the stars alone
+  let spare = 0;
+  for (let i = 0; i < way.length; i++) {
+    const w = play(L, way.filter((_, k) => k !== i));
+    if (w.full) return null;   // a move for nothing
+    if (w.won) spare++;
+  }
+  if (spare > (way.length >= 4 ? 1 : 0)) return null;
   const room = narrowest(L, way);
   if (room < (spec.window || WINDOW)) return null;
+  if (spec.roomMax && room > spec.roomMax) return null;   // a single move that can wait is no timing
   const k = slack(L, way);
   if (k < spec.minSlack) return null;
   const level = {};
@@ -359,77 +426,215 @@ export function check(L, way0, kinds, spec) {
   return { level, way, kinds, slack: k, room, time: v.time, hard: way.length + kinds.length * 0.3 + (room === Infinity ? 0 : Math.max(0, 0.6 - room) * 4) };
 }
 
-// a chapter's levels: many candidates, then the most different ones, easier first
-export function chapter(c, { log = () => {} } = {}) {
-  const spec = CHAPTERS[c], need = CHAPTER - HAND[c].length, rnd = rng(spec.seed), pool = [];
-  // candidates enough to choose from, and enough of them with the chapter's own thing
-  const mine = (lv) => spec.own.length === 0 || lv.kinds.some((k) => spec.own.includes(k));
-  for (let n = 0, own = 0; n < 600000 && (pool.length < need * 10 || own < need * 2); n++) {
-    const events = 2 + Math.floor(rnd() * 4);   // 2 to 5 things after the start
+// ---------- the pool: candidates with their numbers ----------
+// The simple set for the first places of the first chapter: vines only, one or two moves.
+export const EASY_SPEC = { name: 'easy', things: [], own: [], thorns: 0, minSlack: 0.7, window: THRESHOLDS.window(0), seed: 111, easy: true, starts: ['swing', 'swing', 'swing', 'hang', 'vee', 'loose'] };
+// The middle set, for the gap between easy and the built levels: few moves, wide windows, stars on the way.
+// chapter 1: one timed move (a swing, a bubble) or two moves with a window of half a second; chapters 2 and 3: two
+// moves, one of them the chapter's new thing.
+export const MIDS = [
+  [{ moves: 1, fast: true, window: 0.35, roomMax: 1.2, starts: ['swing', 'swing', 'swing', 'loose', 'bubbled'], events: [1, 1] },
+   { moves: 2, window: 1.0, events: [2, 2] }],
+  [{ moves: 2, window: 1.0, need: 'puff', events: [2, 3] }],
+  [{ moves: 2, window: 1.0, need: 'shroom', events: [2, 3] }],
+];
+const OWNS = [null, 'puff', 'bounce', 'burrow', 'flip'];
+const POOL = process.env.POOL || os.homedir() + '/tmp/snip/pool';
+const hashOf = (o) => { let h = 2166136261; const t = JSON.stringify(o); for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); return h >>> 0; };
+const emptyL = () => ({ apple: null, goal: FAR, ropes: [], buds: [], stars: [], bubbles: [], blowers: [], shrooms: [], thorns: [], burrows: [], flip: null });
+const toL = (level) => ({ ...emptyL(), ...copy(level) });
+const mustMin = (way) => (way.length >= 4 ? way.length - 1 : way.length);
+// the cheap numbers that end a candidate at once (the weakest of what any place asks)
+function giveUp(c, way, easy) {
+  const T = THRESHOLDS;
+  return (r) => (!easy && (r.luck > T.luck(c) || r.lazy)) || r.must === null || r.must < mustMin(way)
+    || (r.aim !== null && (r.aim < T.aim || r.aimWin < T.aimWin)) || r.time > T.time || r.wait > T.wait;
+}
+// a thorn on the way of the plan that wins with fewer moves, away from the true way; the level or null
+function block(level, way, plan, rnd) {
+  const L = toL(level), ctx = context(level);
+  // times for the plan's moves: the first search that wins, moments on a grid
+  let found = null, budget = 1500;
+  const go = (k, t, script) => {
+    if (found || budget <= 0) return;
+    if (k === plan.length) { budget--; if (run(ctx, script).won) found = script; return; }
+    for (let d = k ? 0.4 : 0.3; d <= (k ? 2.8 : 3.4) && !found; d += 0.4) go(k + 1, t + d, [...script, [R(t + d), plan[k]]]);
+  };
+  go(0, 0, []);
+  if (!found) return null;
+  const mine = sim(L, way, 20).path, theirs = sim(L, found, 20).path;
+  for (let tries = 0; tries < 60; tries++) {
+    const i = Math.floor((0.15 + rnd() * 0.8) * (theirs.length / 2));
+    if (tryThorn(L, mine, R(theirs[i * 2]), R(theirs[i * 2 + 1]), rnd)) {
+      const out = {};
+      for (const key of ['apple', 'goal', 'ropes', 'buds', 'stars', 'bubbles', 'blowers', 'shrooms', 'thorns', 'burrows']) if (key === 'apple' || key === 'goal' || L[key].length) out[key] = L[key];
+      if (L.flip) out.flip = L.flip;
+      return out;
+    }
+  }
+  return null;
+}
+const needLeast = (c) => (c >= 3 ? 3 : c >= 1 ? 2 : 0);
+const bypass = (m, c, way) => m.short && m.short[1] >= 0.1 && m.short[0].length < way.length && way.length >= needLeast(c) && needLeast(c) > 0 && (m.least === null || m.least < needLeast(c));
+// measures a built level; up to three thorns on shorter ways; null when it fails
+function finish(c, spec, lv) {
+  let { level, way } = lv;
+  const own = OWNS[c], easy = !!spec.easy;
+  let m = measure(level, way, { own, giveUp: giveUp(c, way, easy) });
+  let added = 0;
+  const rnd = rng(hashOf(level));
+  while (m && bypass(m, c, way)) {
+    if (added === 3) return null;
+    const nl = block(level, way, m.short[0], rnd);
+    if (!nl) return null;
+    const re = check(toL(nl), way, lv.kinds, spec);
+    if (!re) return null;
+    level = re.level; way = re.way; added++;
+    m = measure(level, way, { own, giveUp: giveUp(c, way, easy) });
+  }
+  return m ? { level, way, kinds: lv.kinds, thorns: added, m } : null;
+}
+const ATTEMPTS = 8000;
+// one batch of the pool: the same seed gives the same candidates
+function makeBatch(c, batch, count, easy, mid) {
+  const variant = mid ? MIDS[c][batch % MIDS[c].length] : null;
+  const spec = easy ? EASY_SPEC : mid ? { ...CHAPTERS[c], ...variant, seed: CHAPTERS[c].seed + 31 } : CHAPTERS[c], rnd = rng(spec.seed * 1009 + batch * 7 + 1), out = [];
+  for (let n = 0; n < ATTEMPTS && out.length < count; n++) {
+    const events = mid ? variant.events[0] + Math.floor(rnd() * (variant.events[1] - variant.events[0] + 1)) : easy ? (rnd() < 0.6 ? 1 : 2) : 2 + Math.floor(rnd() * 4);
     const lv = build(spec, rnd, events);
-    if (lv && (pool.length < need * 10 || mine(lv))) { pool.push(lv); if (mine(lv)) own++; }
+    const got = lv && finish(c, spec, lv);
+    if (got) out.push(got);
   }
-  log(`chapter ${c + 1}: ${pool.length} candidates`);
-  // Most levels of a chapter show its own thing. The same start and order of things comes once, the same things in
-  // another order twice; if that leaves the chapter short, the rule is loosened step by step.
-  const picked = [], own = (lv) => spec.own.length === 0 || lv.kinds.some((k) => spec.own.includes(k));
-  const others = need - Math.ceil(need * 0.75);
-  for (const thing of spec.things) {
-    // each thing the chapter may use comes at least three times
-    for (const lv of pool) {
-      if (picked.filter((p) => p.kinds.includes(thing)).length >= 3) break;
-      if (!picked.includes(lv) && lv.kinds.includes(thing) && !picked.some((p) => p.kinds.join() === lv.kinds.join()) && (own(lv) || picked.filter((p) => !own(p)).length < others)) picked.push(lv);
+  return out;
+}
+// the hand-made levels of a chapter with their numbers
+function handNumbers(c) {
+  let n = 0;
+  for (let i = 0; i < c; i++) n += HAND[i].length;
+  return HAND[c].map((level, i) => { const way = SOLUTIONS[n + i] || []; return { hand: i, level, way, m: measure(level, way, { own: OWNS[c] }) }; });
+}
+const file = (task) => `${POOL}/${task.hand ? 'hand' + task.c : (task.easy ? 'easy' : task.mid ? 'mid' + task.c : 'ch' + task.c) + '/b' + task.batch}.json`;
+function runTask(t) { return t.hand ? handNumbers(t.c) : makeBatch(t.c, t.batch, t.count, t.easy, t.mid); }
+
+// tasks done in `jobs` child processes; the results are kept in files, so what is there is not made again
+async function runTasks(tasks, jobs, log) {
+  const todo = tasks.filter((t) => !fs.existsSync(file(t)));
+  log(`${tasks.length - todo.length} of ${tasks.length} tasks are in ${POOL} already`);
+  let next = 0, done = 0;
+  await new Promise((resolve, reject) => {
+    if (!todo.length) return resolve();
+    for (let w = 0; w < Math.min(jobs, todo.length); w++) {
+      const child = fork(fileURLToPath(import.meta.url), ['--worker']);
+      const give = () => { if (next < todo.length) child.send(todo[next++]); else child.kill(); };
+      child.on('message', ({ task, res }) => {
+        fs.mkdirSync(file(task).replace(/\/[^/]*$/, ''), { recursive: true });
+        fs.writeFileSync(file(task), JSON.stringify(res));
+        if (++done % 5 === 0 || done === todo.length) log(`${done}/${todo.length} tasks`);
+        if (done === todo.length) resolve(); else give();
+      });
+      child.on('error', reject);
+      give();
+    }
+  });
+}
+const load = (task) => JSON.parse(fs.readFileSync(file(task), 'utf8'));
+
+// ---------- the order of a chapter ----------
+// entries: { hand?, level, way, m, kinds }; returns the 24 in order, each with `place`, `off` (how far from its
+// place on the curve) and `intro`
+export function arrange(c, entries) {
+  const T = THRESHOLDS, intro = (e) => e.hand !== undefined && (e.level.hint || e.hand === 0);
+  const intros = entries.filter(intro).sort((a, b) => a.hand - b.hand);
+  const out = new Array(CHAPTER).fill(null);
+  intros.forEach((e, i) => { out[i] = { ...e, place: i, intro: true }; });
+  const free = entries.filter((e) => !intro(e) && e.m);
+  const used = new Set(), kindsOf = sameOf;
+  const isOwn = (e) => c === 0 || (e.m.own !== null && e.m.own >= T.own);
+  const places = [];
+  for (let p = intros.length; p < CHAPTER; p++) places.push(p);
+  // relax: 0 all the rules; 1 not the share of levels with the new thing; 2 not "the same" either; 3 not the place's `least`
+  const ok = (e, p, relax = 0) => {
+    if (used.has(e)) return false;
+    const bad = vices(e.m, { chapter: c, place: p });
+    if (bad.length && !(relax >= 3 && bad.every((v) => v === 'least'))) return false;
+    if (c === 0 && p < EASY.places && e.way.length > 2) return false;
+    if (relax < 2) {
+      const same = out.filter((o) => o && kindsOf(o) === kindsOf(e));
+      if (same.length >= SAME_MOST(c) || same.some((o) => Math.abs(o.place - p) < SAME_GAP(c))) return false;
+    }
+    if (relax < 1 && !isOwn(e) && out.filter((o) => o && !isOwn(o)).length >= CHAPTER - T.ownLevels) return false;
+    return true;
+  };
+  const near = (p) => (e) => e.m.hard - target(c, p);
+  // the places with the fewest candidates near them first
+  const count = (p) => free.filter((e) => Math.abs(near(p)(e)) <= TOLERANCE && ok(e, p)).length;
+  places.sort((a, b) => count(a) - count(b) || a - b);
+  for (const p of places) {
+    const list = free.filter((e) => ok(e, p)).sort((a, b) => Math.abs(near(p)(a)) - Math.abs(near(p)(b)) || a.m.hard - b.m.hard);
+    if (!list.length) continue;
+    used.add(list[0]);
+    out[p] = { ...list[0], place: p, off: R(near(p)(list[0])) };
+  }
+  // what is left: a rule loosened step by step (written down in `relaxed`, the report counts them)
+  for (let relax = 1; relax <= 3; relax++) {
+    for (const p of places) {
+      if (out[p]) continue;
+      const list = free.filter((e) => ok(e, p, relax)).sort((a, b) => Math.abs(near(p)(a)) - Math.abs(near(p)(b)));
+      if (!list.length) continue;
+      used.add(list[0]);
+      out[p] = { ...list[0], place: p, off: R(near(p)(list[0])), relaxed: relax };
     }
   }
-  for (const [same, alike] of [[1, 2], [2, 4], [3, 8], [99, 99]]) {
-    const seen = new Map(), count = (k) => seen.get(k) || 0;
-    for (const lv of picked) { seen.set(lv.kinds.join(), count(lv.kinds.join()) + 1); const o = '~' + [...lv.kinds.slice(1)].sort().join(); seen.set(o, count(o) + 1); }
-    for (const lv of pool) {
-      if (picked.length >= need) break;
-      if (picked.includes(lv) || (!own(lv) && picked.filter((p) => !own(p)).length >= others)) continue;
-      const sig = lv.kinds.join(), o = '~' + [...lv.kinds.slice(1)].sort().join();
-      if (count(sig) >= same || count(o) >= alike) continue;
-      seen.set(sig, count(sig) + 1); seen.set(o, count(o) + 1);
-      picked.push(lv);
-    }
-  }
-  picked.sort((a, b) => a.hard - b.hard);
-  return picked;
+  return out;
 }
 
+// ---------- writing ----------
 function write(all) {
-  const one = (lv) => {
-    const body = Object.entries(lv.level).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(', ');
-    return `    { ${body}, way: ${JSON.stringify(lv.way).replaceAll('"', "'")} },   // ${lv.kinds.join(' ')}; slack ${Math.round(lv.slack * 100)}%, window ${lv.room === Infinity ? 'any' : lv.room.toFixed(2)}`;
+  const one = (e) => {
+    const note = `${e.m.kinds || ''}; hard ${e.m.hard}, window ${e.m.room}${e.hand === undefined ? '' : ', hand-made ' + (e.hand + 1)}`;
+    if (e.hand !== undefined) return `    { hand: ${e.hand} },   // ${note}`;
+    const body = Object.entries(e.level).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(', ');
+    return `    { ${body}, way: ${JSON.stringify(e.way).replaceAll('"', "'")} },   // ${note}`;
   };
-  const text = `// Written by tools/gen.mjs — do not edit by hand: the levels after the hand-made ones, chapter by chapter. Each has\n// its \`way\`: the moves that bring all three stars ([seconds, move]), which are also how the level was built.\nexport const GEN = [\n${all.map((ch, i) => `  [   // chapter ${i + 1}\n${ch.map(one).join('\n')}\n  ],`).join('\n')}\n];\n`;
+  const text = `// Written by tools/gen.mjs — do not edit by hand: the order of every chapter's levels, easier first by the curve of\n// \`hard\` (tools/gen.mjs). Each is either \`{ hand: k }\`, the k-th hand-made level of the chapter (hand.js), or a built level\n// with its \`way\`: the moves that bring all three stars ([seconds, move]), which are also how the level was built.\nexport const GEN = [\n${all.map((ch, i) => `  [   // chapter ${i + 1}\n${ch.map(one).join('\n')}\n  ],`).join('\n')}\n];\n`;
   fs.writeFileSync(FILE, text.replace(/"/g, ''));
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const args = process.argv.slice(2);
-  if (args[0] === '--try') {
-    const c = Number(args[1]) - 1, n = Number(args[2]) || 10, spec = CHAPTERS[c], rnd = rng(spec.seed + 7);
-    let made = 0, tried = 0;
-    const t0 = Date.now();
-    while (made < n && tried < 200000) { tried++; const lv = build(spec, rnd, 2 + Math.floor(rnd() * 4)); if (lv) { made++; console.log(lv.kinds.join(' '), '| moves', lv.way.length, '| slack', lv.slack, '| time', lv.time.toFixed(1)); } }
-    console.log(`${made} of ${tried} tries, ${Date.now() - t0} ms`);
-  } else {
-    let old = [], notes = [];
-    try {
-      old = (await import('../public/levels-gen.js')).GEN;
-      // the note after each level (how it was built), chapter by chapter
-      notes = fs.readFileSync(FILE, 'utf8').split(/\n {2}\[ {3}\/\/ chapter \d+\n/).slice(1).map((ch) => [...ch.matchAll(/ {3}\/\/ (.*); slack \d+%/g)].map((m) => m[1].split(' ')));
-    } catch { /* the first run */ }
-    const only = args.map(Number).filter((n) => n > 0);
-    const all = CHAPTERS.map((spec, c) => {
-      if (only.length && !only.includes(c + 1) && old[c]) return old[c].map((lv, i) => { const { way, ...level } = lv; return { level, way, kinds: notes[c]?.[i] || ['kept'], slack: slack(level, way), room: narrowest(level, way) }; });
-      const t0 = Date.now(), got = chapter(c, { log: console.log });
-      console.log(`chapter ${c + 1} (${spec.name}): ${got.length} of ${CHAPTER - HAND[c].length} levels, ${Date.now() - t0} ms`);
-      for (const lv of got) console.log('  ', lv.kinds.join(' ').padEnd(44), 'moves', lv.way.length, 'window', lv.room, 'slack', lv.slack.toFixed(2), 'time', lv.time.toFixed(1));
-      if (got.length < CHAPTER - HAND[c].length) process.exitCode = 1;
-      return got;
-    });
-    write(all);
+// ---------- the command line ----------
+// node tools/gen.mjs [chapters] [--batches N] [--count K] [--jobs J] [--select]   (--select: only choose from the pool)
+const fmt = (e) => `${String(e.place + 1).padStart(2)} ${e.hand === undefined ? 'b' : 'h'} hard ${String(e.m.hard).padStart(4)} want ${target(e.chapter, e.place).toFixed(2)} off ${e.off === undefined ? '  - ' : String(e.off).padStart(5)} moves ${e.way.length} window ${e.m.room} luck ${e.m.luck} least ${e.m.least} own ${e.m.own}${e.relaxed ? ' RELAXED' + e.relaxed : ''}  ${e.m.kinds}`;
+if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '--worker') {
+  process.on('message', (t) => process.send({ task: t, res: runTask(t) }));
+} else if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2), opt = (name, d) => { const i = args.indexOf(name); if (i < 0) return d; const v = Number(args[i + 1]); args.splice(i, 2); return v; };
+  const batches = opt('--batches', 40), count = opt('--count', 3), jobs = opt('--jobs', 3), easyBatches = opt('--easy', 12), midBatches = opt('--mid', 0);
+  const selectOnly = args.includes('--select');
+  const only = args.filter((a) => /^\d+$/.test(a)).map(Number);
+  const chapters = only.length ? only.map((n) => n - 1) : CHAPTERS.map((_, c) => c);
+  const t0 = Date.now(), log = (x) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0)} s] ${x}`);
+  if (!selectOnly) {
+    const tasks = [];
+    for (const c of chapters) {
+      tasks.push({ hand: true, c });
+      for (let b = 0; b < batches; b++) tasks.push({ c, batch: b, count });
+    }
+    for (const c of chapters) if (c < MIDS.length) for (let b = 0; b < midBatches; b++) tasks.push({ c, batch: b, count, mid: true });
+    if (chapters.includes(0)) for (let b = 0; b < easyBatches; b++) tasks.push({ c: 0, batch: b, count, easy: true });
+    await runTasks(tasks, jobs, log);
   }
+  const all = [];
+  for (const c of only.length ? chapters : CHAPTERS.map((_, k) => k)) {
+    const entries = [...load({ hand: true, c }).map((h) => ({ ...h, kinds: h.m.kinds }))];
+    for (let b = 0; fs.existsSync(file({ c, batch: b })); b++) entries.push(...load({ c, batch: b }));
+    if (c < MIDS.length) for (let b = 0; fs.existsSync(file({ c, batch: b, mid: true })); b++) entries.push(...load({ c, batch: b, mid: true }));
+    if (c === 0) for (let b = 0; fs.existsSync(file({ c, batch: b, easy: true })); b++) entries.push(...load({ c, batch: b, easy: true }));
+    const placed = arrange(c, entries).map((e) => e && { ...e, chapter: c });
+    const holes = placed.filter((e) => !e).length;
+    log(`chapter ${c + 1}: ${entries.length} in the pool, ${holes} places empty`);
+    for (const e of placed) if (e) console.log('  ', fmt(e));
+    if (holes) process.exitCode = 1;
+    all.push(placed.filter(Boolean));
+  }
+  if (!process.exitCode && all.length === CHAPTERS.length) write(all);
+  log('done');
 }
