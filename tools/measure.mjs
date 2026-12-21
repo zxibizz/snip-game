@@ -33,8 +33,8 @@ import fs from 'node:fs';
 import { Game, act, movesOf, normalize, DT } from '../public/core.js';
 import { narrowest } from './solve.mjs';
 
-export const CLICKS = 300, PLAYERS = 40, VARIANTS = 6, AIMS = 200;
-export const TRIES = 40, TRIES_FULL = 80;
+export const CLICKS = 300, PLAYERS = 40, VARIANTS = 12, AIMS = 200;
+export const TRIES = 25, TRIES_FULL = 40;
 const LIMIT = 14;        // seconds a game may take (as in solve.mjs)
 const TAIL = 6;          // seconds a plan is waited out after its last move (a way is never longer than 5 s after its last move)
 const CLICK_TAIL = 6;    // the same for a tapper with nothing left to tap
@@ -110,7 +110,7 @@ export function run(ctx, script) {
   const won = g.state === 'won';
   let miss = won ? 0 : Math.sqrt(st.goal);
   for (let k = 0; k < stars.length; k++) if (!stars[k].got) miss += Math.sqrt(st.near[k]);
-  return { g, won, full: won && g.got === stars.length, value: (won ? 1000 : 0) + g.got * 100 - miss * 10 - script.length, time: g.t, stars: g.got };
+  return { g, won, full: won && g.got === stars.length, value: (won ? 1000 : 0) + g.got * 100 - miss * 10 - script.length, miss, time: g.t, stars: g.got };
 }
 const tidy = (s) => s.map(([t, m]) => [t, m]).sort((a, b) => a[0] - b[0]);
 
@@ -141,17 +141,33 @@ function tap(level, r) {
 }
 
 // ---------- the learner ----------
-function variant(plan, uni, r) {
+// A change of the plan; `end` is how long the last try went (a move is put where something was going on). `fresh`:
+// the place in the plan of a move that was added or replaced, or null.
+function variant(plan, uni, end, r) {
   const q = plan.map((x) => [...x]), k = Math.floor(r() * q.length), what = q.length ? r() : 0.8;
+  const at = () => 0.1 + r() * (end - 0.1), pick = () => uni[Math.floor(r() * uni.length)];
+  let fresh = null;
   if (what < 0.55) {
     const d = (r() * 2 - 1) * (r() < 0.75 ? 0.15 : 1), least = (k ? q[k - 1][0] + 0.05 : 0) - q[k][0];
     for (let i = k; i < q.length; i++) q[i][0] += Math.max(d, least);
-  } else if (what < 0.7) q[k][1] = uni[Math.floor(r() * uni.length)];
-  else if (what < 0.87 && q.length < 9) q.push([r() * 8, uni[Math.floor(r() * uni.length)]]);
+  } else if (what < 0.7) { fresh = q[k] = [at(), pick()]; }
+  else if (what < 0.87 && q.length < 9) { fresh = [at(), pick()]; q.push(fresh); }
   else if (q.length > 1 || what >= 0.87) q.splice(k, 1);
-  return tidy(q);
+  const plan2 = tidy(q);
+  return { plan: plan2, fresh: fresh && plan2.findIndex((x) => x[0] === fresh[0] && x[1] === fresh[1]) };
 }
 const off = (plan, sigma, r) => tidy(plan.map(([t, m]) => [Math.max(0, t + sigma * normal(r)), m]));
+// Whether move k of a plan does something when the plan is played exactly: a vine already cut, a pop without a bubble, a
+// puff or a turn too soon after the last one, a move after the end of the game do nothing.
+function works(ctx, plan, k) {
+  const { g, st } = start(ctx, plan[0][0]);
+  let i = 0;
+  while (!g.over && i <= k) {
+    while (i <= k && plan[i][0] <= g.t + 1e-9) { const did = act(g, plan[i][1]); if (i++ === k) return did; }
+    if (i <= k) advance(g, st);
+  }
+  return false;
+}
 
 // the moves of a script that were not needed for the win are dropped
 function prune(ctx, script) {
@@ -163,25 +179,38 @@ function prune(ctx, script) {
   return s;
 }
 
-function learn(ctx, uni, seed, own) {
+function learn(ctx, uni, seed, own, ways) {
   const r = seeded(seed, 2);
-  let plan = [], cur = run(ctx, []).value;
-  const out = { win: 0, full: 0, secs: 0, secsTries: 0, secsWin: 0, secsFull: 0, moves: null, own: null };
+  let plan = [], first = run(ctx, []), cur = first.value, end = Math.min(8, Math.max(0.2, first.time));
+  const out = { win: 0, full: 0, secs: 0, secsTries: 0, secsWin: 0, secsFull: 0, moves: null, own: null, shorts: new Set() }, pruned = new Map();
   for (let n = 1; n <= TRIES_FULL; n++) {
     let best = null;
     for (let v = 0; v < VARIANTS; v++) {
-      const cand = variant(plan, uni, r), value = run(ctx, off(cand, THINK, r)).value;
+      let cand;
+      // a new move that does nothing is no variant: another one is thought of (three times at most)
+      for (let again = 0; again < 4; again++) {
+        const c = variant(plan, uni, end, r);
+        cand = c.plan;
+        if (c.fresh === null || works(ctx, cand, c.fresh)) break;
+      }
+      const value = run(ctx, off(cand, THINK, r)).value;
       if (!best || value > best.value) best = { cand, value };
     }
     const played = off(best.cand, FINGER, r), res = run(ctx, played);
     out.secs += res.time + 1;
+    end = Math.min(8, Math.max(0.2, res.time));
     if (n === TRIES) out.secsTries = out.secs;
     if (res.value >= cur) { plan = best.cand; cur = res.value; }
-    if (res.won && !out.win) {
-      out.win = n; out.secsWin = out.secs;
-      const s = prune(ctx, played);
-      out.moves = s.length;
-      if (own) out.own = run(ctx, s).g.events.some((e) => e.type === own);
+    if (res.won) {
+      const ids = played.map((x) => x[1]).join(' ');
+      let s = pruned.get(ids);
+      if (!s) pruned.set(ids, (s = prune(ctx, played)));
+      if (!out.win) {
+        out.win = n; out.secsWin = out.secs;
+        out.moves = s.length;
+        if (own) out.own = run(ctx, s).g.events.some((e) => e.type === own);
+      }
+      if (s.length < ways) out.shorts.add(s.map((x) => x[1]).join(' '));
     }
     if (res.full) { out.full = n; out.secsFull = out.secs; break; }
   }
@@ -191,6 +220,7 @@ function learn(ctx, uni, seed, own) {
 // median and 80th percentile (nearest rank) of a list
 const median = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : null; };
 const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.max(0, Math.ceil(p * s.length) - 1)] : null; };
+const geo = (a) => Math.exp(a.reduce((p, x) => p + Math.log(x), 0) / a.length);
 const round = (x, d = 2) => (x === null || x === undefined || !Number.isFinite(x) ? x : Math.round(x * 10 ** d) / 10 ** d);
 
 // ---------- the way ----------
@@ -230,9 +260,30 @@ function aim(ctx, way, r) {
   return [full / AIMS, win / AIMS];
 }
 
-export function measure(level, way, { own = null, clicks = CLICKS, players = PLAYERS } = {}) {
+// How many moves of the way a win cannot do without.
+function must(ctx, way) {
+  let n = 0;
+  for (let k = 0; k < way.length; k++) if (!run(ctx, way.filter((_, i) => i !== k)).won) n++;
+  return n;
+}
+
+// giveUp: a function of the cheap numbers (luck, luckFull, lazy, lazyFull, aim, aimWin, time, wait, kinds, must), or,
+// where a function cannot be passed (measureAll in processes), an object of limits: luckMax, luckFullMax, lazy (true:
+// give up when cutting everything wins), aimMin, aimWinMin, timeMax, waitMax, mustMin.
+function gaveUp(giveUp, c) {
+  if (!giveUp) return false;
+  if (typeof giveUp === 'function') return !!giveUp(c);
+  const g = giveUp, has = (v) => v !== undefined && v !== null;
+  return (has(g.luckMax) && c.luck > g.luckMax) || (has(g.luckFullMax) && c.luckFull > g.luckFullMax) || (g.lazy === true && c.lazy)
+    || (has(g.aimMin) && has(c.aim) && c.aim < g.aimMin) || (has(g.aimWinMin) && has(c.aimWin) && c.aimWin < g.aimWinMin)
+    || (has(g.timeMax) && has(c.time) && c.time > g.timeMax) || (has(g.waitMax) && has(c.wait) && c.wait > g.waitMax)
+    || (has(g.mustMin) && has(c.must) && c.must < g.mustMin);
+}
+
+// The numbers of one level; null if `giveUp` said so after the cheap ones (the learners are not counted then).
+export function measure(level, way, { own = null, clicks = CLICKS, players = PLAYERS, giveUp = null } = {}) {
   const seed = hash(level), uni = universe(level), ctx = context(level), res = {};
-  const one = own ? OWN[own] : null;
+  const one = own ? OWN[own] : null, has = !!(way && way.length);
 
   const rt = seeded(seed, 1);
   let luck = 0, luckFull = 0;
@@ -240,13 +291,22 @@ export function measure(level, way, { own = null, clicks = CLICKS, players = PLA
   res.luck = round(luck / clicks); res.luckFull = round(luckFull / clicks);
   const lazy = run(ctx, normalize(level).ropes.map((_, i) => [0.3, 'r' + i]));
   res.lazy = lazy.won; res.lazyFull = lazy.full;
+  if (has) {
+    const t = trace(level, way);
+    [res.aim, res.aimWin] = aim(ctx, way, seeded(seed, 3)).map((x) => round(x));
+    res.must = t.won ? must(ctx, way) : null;
+    res.time = round(t.time, 1); res.wait = round(t.wait, 2); res.kinds = t.kinds; res.way = t.won;
+  } else Object.assign(res, { aim: null, aimWin: null, must: null, time: null, wait: null, kinds: '', way: false });
+  if (gaveUp(giveUp, res)) return null;
 
   const ls = [];
-  for (let p = 0; p < players; p++) ls.push(learn(ctx, uni, seed + p * 7919, one));
+  for (let p = 0; p < players; p++) ls.push(learn(ctx, uni, seed + p * 7919, one, has ? way.length : 0));
   const tries = ls.map((l) => (l.win || TRIES + 1) > TRIES ? TRIES + 1 : l.win);
   const triesFull = ls.map((l) => l.full || TRIES_FULL + 1);
   res.tries = { med: median(tries), p80: pct(tries, 0.8) };
   res.triesFull = { med: median(triesFull), p80: pct(triesFull, 0.8) };
+  res.triesG = round(geo(tries)); res.triesFullG = round(geo(triesFull));
+  res.hard = round(0.6 * Math.log2(geo(tries)) + 0.4 * Math.log2(geo(triesFull)));
   res.never = round(tries.filter((t) => t > TRIES).length / players);
   res.neverFull = round(triesFull.filter((t) => t > TRIES_FULL).length / players);
   const mv = ls.filter((l) => l.moves !== null).map((l) => l.moves).sort((a, b) => a - b);
@@ -257,14 +317,43 @@ export function measure(level, way, { own = null, clicks = CLICKS, players = PLA
   res.own = one && wins.length ? round(wins.filter((l) => l.own).length / wins.length) : null;
   res.minutes = round(ls.reduce((a, l) => a + (l.win && l.win <= TRIES ? l.secsWin : l.secsTries || l.secs), 0) / players / 60, 3);
   res.minutesFull = round(ls.reduce((a, l) => a + (l.full ? l.secsFull : l.secs), 0) / players / 60, 3);
+  // the plan shorter than the way that most of the learners won with (the moves in order, how many of them)
+  const count = new Map();
+  for (const l of ls) for (const k of l.shorts) count.set(k, (count.get(k) || 0) + 1);
+  const top = [...count].sort((a, b) => b[1] - a[1] || a[0].split(' ').length - b[0].split(' ').length || (a[0] < b[0] ? -1 : 1))[0];
+  res.short = top ? [top[0] ? top[0].split(' ') : [], round(top[1] / players)] : null;
 
-  if (way && way.length) {
-    const t = trace(level, way);
-    [res.aim, res.aimWin] = aim(ctx, way, seeded(seed, 3)).map((x) => round(x));
-    res.room = narrowest(level, way);
-    res.time = round(t.time, 1); res.wait = round(t.wait, 2); res.kinds = t.kinds; res.way = t.won;
-  } else Object.assign(res, { aim: null, aimWin: null, room: null, time: null, wait: null, kinds: '', way: false });
+  res.room = has ? narrowest(level, way) : null;
   return res;
+}
+
+// Many levels in processes: list is [{ level, way, own }]; the answers come in the order of the list (null: given up),
+// whatever the number of processes. giveUp has to be an object of limits (see gaveUp) unless jobs is 1.
+// each(i, answer) is called as they come, in the order of the list.
+export async function measureAll(list, { jobs = 3, giveUp = null, each = null } = {}) {
+  jobs = Math.max(1, Math.min(list.length, jobs, os.cpus().length));
+  const results = new Array(list.length);
+  let shown = 0;
+  const show = () => { while (shown < list.length && shown in results) { if (each) each(shown, results[shown]); shown++; } };
+  if (typeof giveUp === 'function' && jobs > 1) throw new TypeError('measureAll: a function cannot go to another process; pass an object of limits or jobs: 1');
+  if (jobs === 1) {
+    list.forEach((item, i) => { results[i] = measure(item.level, item.way, { own: item.own, giveUp }); show(); });
+    return results;
+  }
+  let next = 0, done = 0;
+  const workers = [];
+  await new Promise((resolve, reject) => {
+    for (let w = 0; w < jobs; w++) {
+      const worker = new Worker(fileURLToPath(import.meta.url));
+      workers.push(worker);
+      const give = () => { if (next < list.length) worker.postMessage({ i: next, item: list[next++], giveUp }); else worker.terminate(); };
+      worker.on('message', ({ i, res }) => { results[i] = res; show(); if (++done === list.length) resolve(); else give(); });
+      worker.on('error', reject);
+      give();
+    }
+  });
+  for (const w of workers) w.terminate();
+  return results;
 }
 
 // ---------- the command line ----------
@@ -273,10 +362,12 @@ const pc = (v) => (v === null ? '-' : Math.round(v * 100) + '%');
 function line(r) {
   const t = (x) => (x ? `${x.med}/${x.p80}` : '-');
   return [cell(r.n, 3), cell(r.chapter, 2), r.source === 'hand' ? 'h' : 'b', cell(pc(r.luck), 5), cell(pc(r.luckFull), 5), r.lazy ? (r.lazyFull ? ' F' : ' w') : ' -',
-    cell(t(r.tries), 7), cell(pc(r.never), 5), cell(t(r.triesFull), 7), cell(pc(r.neverFull), 5), cell(r.moves, 5), cell(r.least, 5), cell(r.own === null ? null : pc(r.own), 5),
-    cell(pc(r.aim), 5), cell(pc(r.aimWin), 5), cell(r.room, 5), cell(r.time, 5), cell(r.wait, 5), cell(r.minutes, 6), cell(r.minutesFull, 6), '  ' + r.kinds].join(' ');
+    cell(t(r.tries), 7), cell(r.triesG, 5), cell(pc(r.never), 5), cell(t(r.triesFull), 7), cell(r.triesFullG, 5), cell(pc(r.neverFull), 5), cell(r.hard, 5),
+    cell(r.moves, 5), cell(r.least, 5), cell(r.must, 4), cell(r.own === null ? null : pc(r.own), 5),
+    cell(pc(r.aim), 5), cell(pc(r.aimWin), 5), cell(r.room, 5), cell(r.time, 5), cell(r.wait, 5), cell(r.minutes, 6), cell(r.minutesFull, 6),
+    '  ' + r.kinds + (r.short ? `  | ${r.short[0].join(' ')} ${pc(r.short[1])}` : '')].join(' ');
 }
-const HEAD = '  # ch s  luck  lkFul lz   tries  never  trFull  nevFu moves least   own   aim aimWn  room  time  wait  min  minFl  kinds';
+const HEAD = '  # ch s  luck  lkFul lz   tries trG  never  trFull trFG nevFu  hard moves least must   own   aim aimWn  room  time  wait  min  minFl  kinds | shorter plan';
 
 // the chapter's own thing, by the chapter's number
 const OWNS = [null, 'puff', 'bounce', 'burrow', 'flip'];
@@ -296,30 +387,14 @@ if (isMainThread) {
     const only = args.map(Number).filter((n) => n > 0);
     const dir = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
     const all = (await levels(dir)).filter((l) => !only.length || only.includes(l.n));
-    const jobs = Math.max(1, Math.min(all.length, Number(process.env.JOBS) || 3, os.cpus().length));
-    const results = new Array(all.length), workers = [];
-    let next = 0, done = 0, shown = 0;
+    const jobs = Number(process.env.JOBS) || 3;
     const t0 = Date.now();
     console.log(HEAD);
-    await new Promise((resolve, reject) => {
-      for (let w = 0; w < jobs; w++) {
-        const worker = new Worker(fileURLToPath(import.meta.url));
-        workers.push(worker);
-        const give = () => { if (next < all.length) worker.postMessage({ i: next, item: all[next++] }); else worker.terminate(); };
-        worker.on('message', ({ i, res }) => {
-          results[i] = { n: all[i].n, chapter: all[i].chapter, source: all[i].source, ...res };
-          // rows come out in the order of levels, whichever process was first
-          while (shown < all.length && results[shown]) console.log(line(results[shown++]));
-          if (++done === all.length) resolve(); else give();
-        });
-        worker.on('error', reject);
-        give();
-      }
-    });
-    for (const w of workers) w.terminate();
-    console.log(`${all.length} levels, ${((Date.now() - t0) / 1000).toFixed(1)} s, ${jobs} processes`);
+    const results = [];
+    await measureAll(all, { jobs, each: (i, res) => { results[i] = { n: all[i].n, chapter: all[i].chapter, source: all[i].source, ...res }; console.log(line(results[i])); } });
+    console.log(`${all.length} levels, ${((Date.now() - t0) / 1000).toFixed(1)} s, ${Math.min(all.length, jobs)} processes`);
     if (json) fs.writeFileSync(json, JSON.stringify(results, null, 1) + '\n');
   }
 } else {
-  parentPort.on('message', ({ i, item }) => parentPort.postMessage({ i, res: measure(item.level, item.way, { own: item.own }) }));
+  parentPort.on('message', ({ i, item, giveUp }) => parentPort.postMessage({ i, res: measure(item.level, item.way, { own: item.own, giveUp }) }));
 }
