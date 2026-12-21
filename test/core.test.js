@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { Game, W, H, DT, G, act, replay, movesOf, segDist } from '../public/core.js';
 import { LEVELS, WAYS, HAND, MENU, CHAPTER, NEED, chapterOf } from '../public/levels.js';
 import { GEN } from '../public/levels-gen.js';
+import { SOLUTIONS } from '../public/solutions.js';
 import { play, slack, narrowest, window, JITTER, WINDOW } from '../tools/solve.mjs';
 
 const run = (g, seconds) => { for (let i = 0; i < Math.round(seconds / DT); i++) g.step(); return g; };
@@ -214,7 +215,7 @@ test('levels: the way of each brings all three stars, and a finger 0.1 s early o
     assert.ok(s.length >= 1 && s.length <= 5, `level ${i + 1} needs ${s.length} moves`);
     const k = slack(level, s);
     // the first chapter forgives more, its hand-made levels most of all
-    const least = i < HAND[0].length ? 0.75 : chapterOf(i) === 0 ? 0.7 : 0.4;
+    const least = chapterOf(i) === 0 && HAND[0].includes(level) ? 0.75 : chapterOf(i) === 0 ? 0.7 : 0.4;
     assert.ok(k >= least, `level ${i + 1}: only ${k * 100}% of the tries within ${JITTER} s make it`);
   });
 });
@@ -224,35 +225,40 @@ test('levels: every move of the way has room for a finger — a fifth of a secon
     const room = narrowest(level, WAYS[i]), least = chapterOf(i) === 0 ? 0.26 : WINDOW;
     assert.ok(room >= least, `level ${i + 1}: a move of ${JSON.stringify(WAYS[i])} has only ${room} s`);
   });
-  // what the measure means: the cut of level 2 at the end of the swing may be this early or late
-  const [lo, hi] = window(LEVELS[1], WAYS[1], 1);
-  assert.ok(lo < -0.1 && hi > 0.1 && !play(LEVELS[1], WAYS[1].map(([t, m], k) => [k === 1 ? t + hi + 0.1 : t, m])).full);
+  // what the measure means: the cut of the second hand-made level at the end of the swing may be this early or late
+  const [lo, hi] = window(HAND[0][1], SOLUTIONS[1], 1);
+  assert.ok(lo < -0.1 && hi > 0.1 && !play(HAND[0][1], SOLUTIONS[1].map(([t, m], k) => [k === 1 ? t + hi + 0.1 : t, m])).full);
 });
 
 test('built levels: the apple stays on the screen on its way, every move of the way is needed, moves are not on top of each other', () => {
-  let n = 0;
-  HAND.forEach((hand, c) => {
-    n += hand.length;
-    for (const { way, ...level } of GEN[c].slice(0, CHAPTER - hand.length)) {
-      n++;
-      const g = new Game(level, { visual: false });
-      let i = 0;
-      while (!g.over && g.t < 14) {
-        while (i < way.length && way[i][0] <= g.t + 1e-9) act(g, way[i++][1]);
-        g.step();
-        assert.ok(g.apple.x > 0.4 && g.apple.x < W - 0.4 && g.apple.y > 0.9 && g.apple.y < H - 0.6, `level ${n}: the apple leaves the screen at ${g.t.toFixed(2)} s`);
-      }
-      assert.equal(g.state, 'won', `level ${n}`);
-      for (let k = 0; k < way.length; k++) {
-        assert.ok(!play(level, way.filter((_, q) => q !== k)).full, `level ${n}: move ${k + 1} is not needed`);
-        if (k) assert.ok(way[k][0] - way[k - 1][0] >= 0.35, `level ${n}: moves ${k} and ${k + 1} are too close`);
-      }
-      const goal = g.level.goal;
-      assert.ok(Math.hypot(goal.x - g.level.apple.x, goal.y - g.level.apple.y) >= 4, `level ${n}: the hedgehog sits by the apple`);
+  let built = 0;
+  LEVELS.forEach((level, i) => {
+    if (HAND[chapterOf(i)].includes(level)) return;   // a hand-made one: its way is in solutions.js
+    const n = i + 1, way = WAYS[i];
+    built++;
+    const g = new Game(level, { visual: false });
+    let k = 0;
+    while (!g.over && g.t < 14) {
+      while (k < way.length && way[k][0] <= g.t + 1e-9) act(g, way[k++][1]);
+      g.step();
+      assert.ok(g.apple.x > 0.4 && g.apple.x < W - 0.4 && g.apple.y > 0.9 && g.apple.y < H - 0.6, `level ${n}: the apple leaves the screen at ${g.t.toFixed(2)} s`);
     }
-    assert.ok(GEN[c].length >= CHAPTER - hand.length, `chapter ${c + 1} has too few built levels`);
+    assert.equal(g.state, 'won', `level ${n}`);
+    for (let q = 0; q < way.length; q++) {
+      assert.ok(!play(level, way.filter((_, r) => r !== q)).full, `level ${n}: move ${q + 1} is not needed`);
+      if (q) assert.ok(way[q][0] - way[q - 1][0] >= 0.35, `level ${n}: moves ${q} and ${q + 1} are too close`);
+    }
+    const goal = g.level.goal;
+    assert.ok(Math.hypot(goal.x - g.level.apple.x, goal.y - g.level.apple.y) >= 4, `level ${n}: the hedgehog sits by the apple`);
   });
-  assert.equal(n, LEVELS.length);
+  assert.ok(built > 0);
+  // the list of the generator: every chapter is full, a hand-made level stands in it at most once
+  GEN.forEach((chapter, c) => {
+    assert.ok(chapter.length >= CHAPTER, `chapter ${c + 1} has too few levels`);
+    const hands = chapter.slice(0, CHAPTER).filter((e) => 'hand' in e).map((e) => e.hand);
+    assert.equal(new Set(hands).size, hands.length, `chapter ${c + 1}: a hand-made level twice`);
+    assert.ok(hands.every((k) => HAND[c][k]), `chapter ${c + 1}: a hand-made level that is not there`);
+  });
 });
 
 test('chapters: each opens with two thirds of the stars before it at most', () => {

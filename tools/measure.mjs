@@ -5,6 +5,7 @@
 //   node tools/measure.mjs 46 47           only these (numbers from 1)
 //   node tools/measure.mjs --json out.json an array of objects (number, chapter, hand-made or built, the numbers)
 //   JOBS=3 node tools/measure.mjs          processes (worker threads), 3 by default; the numbers do not depend on it
+//   node tools/measure.mjs --write         every level, the numbers and the order into test/measures.json (the tests read it)
 //
 // Everything runs on fixed seeds (taken from the level itself), so the same level gives the same numbers.
 // The players:
@@ -30,6 +31,7 @@ import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import { Game, act, movesOf, normalize, DT } from '../public/core.js';
 import { narrowest } from './solve.mjs';
 
@@ -47,7 +49,7 @@ function rng(seed) {
   return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 const normal = (r) => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
-function hash(level) {
+export function hash(level) {
   let h = 2166136261;
   const s = JSON.stringify(level);
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
@@ -280,6 +282,19 @@ function gaveUp(giveUp, c) {
     || (has(g.mustMin) && has(c.must) && c.must < g.mustMin);
 }
 
+// The cheap numbers of one level (no learners): lazy, lazyFull, aim, aimWin, must, time, wait, kinds, way. The tests
+// measure these again for every level.
+export function cheap(level, way, ctx = context(level), seed = hash(level)) {
+  const lazy = run(ctx, normalize(level).ropes.map((_, i) => [0.3, 'r' + i])), res = { lazy: lazy.won, lazyFull: lazy.full };
+  if (way && way.length) {
+    const t = trace(level, way);
+    [res.aim, res.aimWin] = aim(ctx, way, seeded(seed, 3)).map((x) => round(x));
+    res.must = t.won ? must(ctx, way) : null;
+    res.time = round(t.time, 1); res.wait = round(t.wait, 2); res.kinds = t.kinds; res.way = t.won;
+  } else Object.assign(res, { aim: null, aimWin: null, must: null, time: null, wait: null, kinds: '', way: false });
+  return res;
+}
+
 // The numbers of one level; null if `giveUp` said so after the cheap ones (the learners are not counted then).
 export function measure(level, way, { own = null, clicks = CLICKS, players = PLAYERS, giveUp = null } = {}) {
   const seed = hash(level), uni = universe(level), ctx = context(level), res = {};
@@ -289,14 +304,7 @@ export function measure(level, way, { own = null, clicks = CLICKS, players = PLA
   let luck = 0, luckFull = 0;
   for (let n = 0; n < clicks; n++) { const v = tap(level, rt); if (v.won) luck++; if (v.full) luckFull++; }
   res.luck = round(luck / clicks); res.luckFull = round(luckFull / clicks);
-  const lazy = run(ctx, normalize(level).ropes.map((_, i) => [0.3, 'r' + i]));
-  res.lazy = lazy.won; res.lazyFull = lazy.full;
-  if (has) {
-    const t = trace(level, way);
-    [res.aim, res.aimWin] = aim(ctx, way, seeded(seed, 3)).map((x) => round(x));
-    res.must = t.won ? must(ctx, way) : null;
-    res.time = round(t.time, 1); res.wait = round(t.wait, 2); res.kinds = t.kinds; res.way = t.won;
-  } else Object.assign(res, { aim: null, aimWin: null, must: null, time: null, wait: null, kinds: '', way: false });
+  Object.assign(res, cheap(level, way, ctx, seed));
   if (gaveUp(giveUp, res)) return null;
 
   const ls = [];
@@ -330,14 +338,14 @@ export function measure(level, way, { own = null, clicks = CLICKS, players = PLA
 // Many levels in processes: list is [{ level, way, own }]; the answers come in the order of the list (null: given up),
 // whatever the number of processes. giveUp has to be an object of limits (see gaveUp) unless jobs is 1.
 // each(i, answer) is called as they come, in the order of the list.
-export async function measureAll(list, { jobs = 3, giveUp = null, each = null } = {}) {
+export async function measureAll(list, { jobs = 3, giveUp = null, each = null, cheapOnly = false } = {}) {
   jobs = Math.max(1, Math.min(list.length, jobs, os.cpus().length));
   const results = new Array(list.length);
   let shown = 0;
   const show = () => { while (shown < list.length && shown in results) { if (each) each(shown, results[shown]); shown++; } };
   if (typeof giveUp === 'function' && jobs > 1) throw new TypeError('measureAll: a function cannot go to another process; pass an object of limits or jobs: 1');
   if (jobs === 1) {
-    list.forEach((item, i) => { results[i] = measure(item.level, item.way, { own: item.own, giveUp }); show(); });
+    list.forEach((item, i) => { results[i] = cheapOnly ? cheap(item.level, item.way) : measure(item.level, item.way, { own: item.own, giveUp }); show(); });
     return results;
   }
   let next = 0, done = 0;
@@ -346,7 +354,7 @@ export async function measureAll(list, { jobs = 3, giveUp = null, each = null } 
     for (let w = 0; w < jobs; w++) {
       const worker = new Worker(fileURLToPath(import.meta.url));
       workers.push(worker);
-      const give = () => { if (next < list.length) worker.postMessage({ i: next, item: list[next++], giveUp }); else worker.terminate(); };
+      const give = () => { if (next < list.length) worker.postMessage({ i: next, item: list[next++], giveUp, cheapOnly }); else worker.terminate(); };
       worker.on('message', ({ i, res }) => { results[i] = res; show(); if (++done === list.length) resolve(); else give(); });
       worker.on('error', reject);
       give();
@@ -372,21 +380,35 @@ const HEAD = '  # ch s  luck  lkFul lz   tries trG  never  trFull trFG nevFu  ha
 // the chapter's own thing, by the chapter's number
 const OWNS = [null, 'puff', 'bounce', 'burrow', 'flip'];
 
-async function levels(dir) {
+// Every level of the game as it is now: the order is the one of public/levels.js, a hand-made level is found by
+// being the very object of HAND (`hand`: its number in the chapter, null for a built one).
+export async function levels(dir) {
   const { LEVELS, WAYS, HAND, CHAPTER } = await import(pathToFileURL(dir + '/public/levels.js'));
   return LEVELS.map((level, i) => {
-    const chapter = Math.floor(i / CHAPTER);
-    return { level, way: WAYS[i], n: i + 1, chapter: chapter + 1, source: i % CHAPTER < HAND[chapter].length ? 'hand' : 'built', own: OWNS[chapter] };
+    const chapter = Math.floor(i / CHAPTER), k = HAND[chapter].indexOf(level);
+    return { level, way: WAYS[i], n: i + 1, chapter: chapter + 1, place: i % CHAPTER, source: k >= 0 ? 'hand' : 'built', hand: k >= 0 ? k : null, own: OWNS[chapter] };
   });
 }
+
+// What the numbers in test/measures.json were measured on: the physics (core.js), every level and its way, in order.
+export function fingerprint(dir, list) {
+  const h = createHash('sha256').update(fs.readFileSync(dir + '/public/core.js'));
+  h.update(JSON.stringify(list.map((l) => l.level))).update(JSON.stringify(list.map((l) => l.way)));
+  return h.digest('hex').slice(0, 16);
+}
+export const MEASURES = 'test/measures.json';
+export const REMEASURE = 'node tools/measure.mjs --write';
 
 if (isMainThread) {
   if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const args = process.argv.slice(2), at = args.indexOf('--json'), json = at >= 0 ? args[at + 1] : null;
     if (at >= 0) args.splice(at, 2);
+    const write = args.includes('--write');
     const only = args.map(Number).filter((n) => n > 0);
+    if (write && only.length) throw new Error('--write measures every level, not some');
     const dir = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
-    const all = (await levels(dir)).filter((l) => !only.length || only.includes(l.n));
+    const everything = await levels(dir);
+    const all = everything.filter((l) => !only.length || only.includes(l.n));
     const jobs = Number(process.env.JOBS) || 3;
     const t0 = Date.now();
     console.log(HEAD);
@@ -394,7 +416,13 @@ if (isMainThread) {
     await measureAll(all, { jobs, each: (i, res) => { results[i] = { n: all[i].n, chapter: all[i].chapter, source: all[i].source, ...res }; console.log(line(results[i])); } });
     console.log(`${all.length} levels, ${((Date.now() - t0) / 1000).toFixed(1)} s, ${Math.min(all.length, jobs)} processes`);
     if (json) fs.writeFileSync(json, JSON.stringify(results, null, 1) + '\n');
+    if (write) {
+      const rows = results.map((r, i) => ({ ...r, id: hash(all[i].level), place: all[i].place, hand: all[i].hand }));
+      const text = `{\n "about": "Written by ${REMEASURE}: the numbers of tools/measure.mjs for every level in the order of public/levels.js. The tests read it and measure the cheap ones again.",\n "fingerprint": "${fingerprint(dir, all)}",\n "levels": [\n${rows.map((r) => '  ' + JSON.stringify(r)).join(',\n')}\n ]\n}\n`;
+      fs.writeFileSync(dir + '/' + MEASURES, text);
+      console.log(`written ${MEASURES}`);
+    }
   }
 } else {
-  parentPort.on('message', ({ i, item, giveUp }) => parentPort.postMessage({ i, res: measure(item.level, item.way, { own: item.own, giveUp }) }));
+  parentPort.on('message', ({ i, item, giveUp, cheapOnly }) => parentPort.postMessage({ i, res: cheapOnly ? cheap(item.level, item.way) : measure(item.level, item.way, { own: item.own, giveUp }) }));
 }
