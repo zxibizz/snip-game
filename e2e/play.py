@@ -1,14 +1,16 @@
-"""The game in Chromium: pwpy e2e/play.py [game-kit checkout]
+"""The game in Chromium: pwpy e2e/play.py [game-kit checkout] [--all] [--part K/N]
 
 - the home screen; play opens level 1 with the hand that shows the swipe;
 - a mouse swipe across the vine cuts it: three stars, the hedgehog eats, the card, the result is saved;
-- a finger: a swipe cuts, a tap pops the bubble and makes a blower puff; a tap is not a swipe;
+- a finger: a swipe cuts, a tap pops the bubble and makes a blower puff; a tap is not a swipe (the levels for these and
+  the places to touch are read from levels.js in the page, so a new order or new levels do not break the steps);
 - a lost apple starts the level again by itself; the button in the corner does it at once;
 - the list of levels: done, next and closed ones, a chapter closed until its stars are there; a save of the first
   versions (three chapters of 8) keeps its stars at the levels' new numbers;
 - a burrow and the weathercock work under a finger;
 - the bot (?bot) finishes the levels with three stars and no errors: every hand-made one and every fourth of the
-  built ones, or all of them with `--all` (a quarter of an hour);
+  built ones, or all of them with `--all` (a quarter of an hour); `--part 1/3` runs one third of the bot's levels, to
+  run the parts side by side (every other check runs in each part);
 - the field fits phones upright and on their side, a tablet and a desktop.
 The shell itself (offline, update, iPhone window, languages) is checked by game-kit's e2e/shell.py.
 Screenshots: ~/tmp/e2e/snip/.
@@ -16,8 +18,15 @@ Screenshots: ~/tmp/e2e/snip/.
 import pathlib
 import sys
 
-ALL = '--all' in sys.argv
-ARGS = [a for a in sys.argv[1:] if not a.startswith('--')]
+ARGV = sys.argv[1:]
+PART, PARTS = 1, 1
+if '--part' in ARGV:
+    k = ARGV.index('--part')
+    PART, PARTS = map(int, ARGV[k + 1].split('/'))
+    assert 1 <= PART <= PARTS, '--part K/N: K from 1 to N'
+    del ARGV[k:k + 2]
+ALL = '--all' in ARGV
+ARGS = [a for a in ARGV if not a.startswith('--')]
 KIT = pathlib.Path(ARGS[0] if ARGS else pathlib.Path(__file__).resolve().parents[2] / 'game-kit')
 sys.path.insert(0, str(KIT / 'e2e'))
 from common import Check, serve, shots, watch_errors  # noqa: E402
@@ -27,6 +36,16 @@ GAME = pathlib.Path(__file__).resolve().parents[1]
 OUT = shots(GAME)
 AT = '''([x, y]) => { const L = __snip.L; return [L.bx + x * L.u, L.by + y * L.u]; }'''   # the screen point of a place in the field
 APPLE = '[__snip.game.apple.x, __snip.game.apple.y]'
+# the levels the finger checks are played on: the first of the first chapter with two vines, the ones that teach the
+# bubble, the blower and the weathercock, the first with a burrow
+FIND = '''() => import('./levels.js').then(({ LEVELS }) => {
+  const at = (f) => { const i = LEVELS.findIndex(f); return i < 0 ? null : { i, level: LEVELS[i] }; };
+  return { two: at((l) => l.ropes.length === 2), pop: at((l) => l.hint === 'pop'), puff: at((l) => l.hint === 'puff'),
+    flip: at((l) => l.hint === 'flip'), burrow: at((l) => l.burrows && l.burrows.length) };
+})'''
+# the middle of a vine as it hangs now, and the direction across it
+MID = '''(i) => { const { xs, ys } = __snip.game.ropes[i].nodes, k = xs.length >> 1, dx = xs[k] - xs[k - 1], dy = ys[k] - ys[k - 1], d = Math.hypot(dx, dy);
+  return [(xs[k] + xs[k - 1]) / 2, (ys[k] + ys[k - 1]) / 2, -dy / d, dx / d]; }'''
 
 
 def main():
@@ -87,30 +106,44 @@ def main():
             touch('touchStart', tx, ty)
             touch('touchEnd')
 
-        page.wait_for_timeout(300)
-        swipe(7, 3.5, 8.5, 5.5)
+        def cut(i=0):   # a swipe across one vine, at its middle
+            x, y, nx, ny = page.evaluate(MID, i)
+            swipe(x - nx * 0.8, y - ny * 0.8, x + nx * 0.8, y + ny * 0.8)
+
+        def start(found, wait=300):
+            page.evaluate(f'__snip.start({found["i"]})')
+            page.wait_for_timeout(wait)
+
+        found = page.evaluate(FIND)
+        c.ok(all(found.values()), f'the levels for the finger checks are there: { {k: v and v["i"] + 1 for k, v in found.items()} }')
+        two = found['two']
+        start(two)
+        cut(1)
         page.wait_for_timeout(100)
         c.ok(page.evaluate('__snip.game.ropes.map((r) => r.id).join()') == 'r0', 'a finger swipe cuts the vine it crosses, not the other')
         # both cut with one swipe, from the start: the apple falls off the field and the level starts again by itself
         page.click('#btnRetry')
         page.wait_for_timeout(450)
-        swipe(4.6, 4.4, 8.4, 4.4)
+        (x0, y0), (x1, y1) = page.evaluate(MID, 0)[:2], page.evaluate(MID, 1)[:2]
+        dx, dy = (x1 - x0) * 0.25, (y1 - y0) * 0.25
+        swipe(x0 - dx, y0 - dy, x1 + dx, y1 + dy)
         page.wait_for_function('__snip.game.state === "lost"', timeout=6000)
         page.wait_for_timeout(300)
         page.screenshot(path=str(OUT / 'lost.png'))
         page.wait_for_function('__snip.mode === "play" && __snip.game.ropes.length === 2', timeout=4000)
-        c.ok(page.evaluate('__snip.index') == 1 and page.evaluate('__snip.progress.stars[1]') is None, 'a lost apple starts the level again')
-        swipe(7, 3.5, 8.5, 5.5)
+        c.ok(page.evaluate('__snip.index') == two['i'] and page.evaluate(f'__snip.progress.stars[{two["i"]}]') is None, 'a lost apple starts the level again')
+        page.wait_for_timeout(300)
+        cut(1)
         page.wait_for_timeout(150)
+        c.ok(page.evaluate('__snip.game.ropes.length') == 1, 'one vine cut before the button')
         page.click('#btnRetry')
         c.ok(page.evaluate('__snip.game.ropes.length') == 2 and page.evaluate('__snip.game.t') < 0.2, 'the corner button starts it again at once')
 
         # a bubble and a blower (levels opened for the check)
         page.goto(base + '/?lang=ru&all')
         page.wait_for_selector('#home:not([hidden])')
-        page.evaluate('__snip.start(6)')
-        page.wait_for_timeout(300)
-        swipe(4, 5, 6, 5)
+        start(found['pop'])
+        cut()
         page.wait_for_function('__snip.game.apple.bubble', timeout=4000)
         page.wait_for_timeout(1200)
         page.screenshot(path=str(OUT / 'bubble.png'))
@@ -124,21 +157,21 @@ def main():
         touch('touchEnd')
         page.wait_for_timeout(100)
         c.ok(not page.evaluate('__snip.game.apple.bubble'), 'a sloppy tap near the bubble pops it')
-        page.evaluate('__snip.start(6)')
-        page.wait_for_timeout(300)
-        swipe(4, 5, 6, 5)
+        start(found['pop'])
+        cut()
         page.wait_for_function('__snip.game.apple.bubble', timeout=4000)
         ax, ay = page.evaluate(APPLE)
         tx, ty = at(ax + 0.2, ay + 0.2)
         touch('touchStart', tx, ty)
         c.ok(not page.evaluate('__snip.game.apple.bubble'), 'a finger on the bubble pops it at once, before it lifts')
         touch('touchEnd')
-        page.evaluate('__snip.start(24)')
-        page.wait_for_timeout(900)
+        start(found['puff'], 900)
         page.screenshot(path=str(OUT / 'blower.png'))
-        tap(1.6, 7.5)
+        lv = found['puff']['level']
+        bx, by = lv['blowers'][0][:2]
+        tap(bx - 0.8, by)   # beside it: a finger is not exact
         page.wait_for_timeout(500)
-        c.ok(page.evaluate('__snip.game.apple.x') > 5.3 and page.evaluate('__snip.game.ropes.length') == 1, 'a tap on the blower pushes the apple')
+        c.ok(page.evaluate('__snip.game.apple.x') > lv['apple'][0] + 0.3 and page.evaluate('__snip.game.ropes.length') == 1, 'a tap on the blower pushes the apple')
         page.click('#btnPause')
         page.wait_for_timeout(250)
         page.screenshot(path=str(OUT / 'pause.png'))
@@ -146,16 +179,15 @@ def main():
         page.wait_for_timeout(300)
         c.ok(page.evaluate('__snip.mode') == 'pause' and page.evaluate('__snip.game.t') == t0, 'the pause stops the level')
         # the weathercock: a tap turns the fall over and the apple goes up round its peg
-        page.evaluate('__snip.start(96)')
-        page.wait_for_timeout(900)
+        start(found['flip'], 900)
         page.screenshot(path=str(OUT / 'weathercock.png'))
-        tap(8.5, 11)
+        lv = found['flip']['level']
+        tap(*lv['flip'])
         page.wait_for_timeout(900)
-        c.ok(page.evaluate('__snip.game.down') == -1 and page.evaluate('__snip.game.apple.y') < 8, 'a tap on the weathercock: the apple falls up')
+        c.ok(page.evaluate('__snip.game.down') == -1 and page.evaluate('__snip.game.apple.y') < lv['apple'][1] - 3, 'a tap on the weathercock: the apple falls up')
         # a burrow: in at one hole, out of the other
-        page.evaluate('__snip.start(72)')
-        page.wait_for_timeout(400)
-        swipe(2, 4, 4, 4)
+        start(found['burrow'], 400)
+        cut()
         page.wait_for_function('__snip.mode === "win"', timeout=8000)
         c.ok(page.evaluate('__snip.game.got') == 3, 'through the burrow to the hedgehog, three stars')
         page.screenshot(path=str(OUT / 'burrow.png'))
@@ -193,8 +225,9 @@ def main():
         errors += watch_errors(page)
         page.goto(base + '/?bot&all&lang=ru')
         page.wait_for_selector('#home:not([hidden])')
-        n, hand = page.evaluate('import("./levels.js").then((m) => [m.LEVELS.length, m.HAND.map((h) => h.length)])')
-        which = [i for i in range(n) if ALL or i % 24 < hand[i // 24] or i % 4 == 3]
+        hand = page.evaluate('import("./levels.js").then((m) => m.LEVELS.map((l) => m.HAND.some((h) => h.includes(l))))')
+        n = len(hand)
+        which = [i for i in range(n) if ALL or hand[i] or i % 4 == 3][PART - 1::PARTS]
         bad = []
         for i in which:
             page.evaluate(f'__snip.start({i})')
@@ -208,7 +241,8 @@ def main():
                 continue
             if page.evaluate('__snip.game.got') != 3:
                 bad.append(i + 1)
-        c.ok(not bad, f'the bot finishes {len(which)} of the {n} levels with three stars (failed: {bad})')
+        part = f', part {PART}/{PARTS}' if PARTS > 1 else ''
+        c.ok(not bad, f'the bot finishes {len(which)} of the {n} levels with three stars{part} (failed: {bad})')
         c.ok(page.evaluate('__snip.progress.stars.reduce((a, b) => a + Math.max(0, b || 0), 0)') == len(which) * 3, f'{len(which) * 3} stars saved')
         page.click('#btnWinLevels')
         page.wait_for_timeout(300)
