@@ -4,7 +4,7 @@ Cut the vines, feed the hedgehog: no ads, works offline.
 
 A physics puzzle for the family: an apple hangs on vines, a hedgehog waits for it. A swipe cuts a vine; the apple
 swings, falls, floats and bounces, and has to reach the hedgehog — with the three stars of the level, if you can.
-120 levels in five chapters of 24, each bringing something new:
+Five chapters of 24 levels, each bringing something new, and a sixth where all of it works together:
 
 - the first sheet, green (1–24): vines, a loose vine, a bud that throws a vine when the apple comes near, bubbles (tap to pop),
   thorns;
@@ -12,16 +12,18 @@ swings, falls, floats and bounces, and has to reach the hedgehog — with the th
 - sky blue (49–72): mushrooms that bounce the apple;
 - the evening, dark blue (73–96): burrows — in at one hole, out of the other at the same speed, the vines stay behind;
 - the night, plum (97–120): the weathercock — a tap turns the pull of the earth over, the apple falls up and a bubble
-  sinks, until the next tap.
+  sinks, until the next tap;
+- the late evening, deep green (from 121 on): nothing new, the things of all the chapters together. It has 8 to 24 levels, as
+  many as there are good ones, and is not there while there are fewer than 8.
 
 A chapter starts with the hand-made levels that show its new thing where it cannot go wrong; most of the rest were
 thought up by AI, a few are built by `tools/gen.mjs`, and the whole chapter goes from easy to hard on a curve of
 difficulty with a breather now and then (see Levels). Levels open one after another inside a chapter; a chapter opens for the
-stars collected so far (40, 85, 130, 175) and stays open once something in it is done. A lost apple starts the level
+stars collected so far (40, 85, 130, 175, 220) and stays open once something in it is done. A lost apple starts the level
 again by itself, the button in the corner does it at once. The hedgehog watches the apple, leans to it, jumps for
 one that flies by and is sad when it misses. There are no words in a level: a hand shows a new move.
 
-The look is calm cut paper: one plain sheet per chapter, light ones first and dark ones for the last two, things of one
+The look is calm cut paper: one plain sheet per chapter, light ones first and dark ones from the fourth on, things of one
 to three plain shapes with a thin flat shadow. No outlines, no scenery: whatever is on the sheet takes part in the game.
 
 The genre is the one of "cut the rope" games; the hedgehog, the look, the levels and the code are this game's own.
@@ -46,7 +48,7 @@ The genre is the one of "cut the rope" games; the hedgehog, the look, the levels
   the field, is solved by its way and forgives a finger 0.1 s off; in a built level every move is needed),
   `levels.test.js` (how the levels go for a player, see Levels; reads `measures.json`), `rules.test.js` (the rules of the order), `kit.test.js` comes from
   game-kit.
-- `e2e/play.py` — the game in Chromium (`pwpy e2e/play.py`; `--all` lets the bot play all 120 levels, `--part 1/3` one
+- `e2e/play.py` — the game in Chromium (`pwpy e2e/play.py`; `--all` lets the bot play all the levels, `--part 1/3` one
   third of the bot's share, to run the parts side by side), screenshots in `~/tmp/e2e/snip/`.
 - `tools/gen.mjs` — builds levels, takes in designed ones and puts every chapter in order; `tools/measure.mjs` — measures how a level goes for
   model players; `tools/solve.mjs` — the solver for the hand-made ones; `tools/icons.py` — draws the icons with the
@@ -54,7 +56,7 @@ The genre is the one of "cut the rope" games; the hedgehog, the look, the levels
 
 ## Levels
 
-A chapter is 24 levels of three kinds:
+A chapter is 24 levels of three kinds (the sixth: 8 to 24, all of them designed):
 
 - **designed** — thought up by AI, each around one idea, and checked by the measurer before it is taken in; kept in
   `tools/designed.json` (chapter, idea, level, way). Most of the game.
@@ -113,7 +115,14 @@ not stand close together (`SAME_GAP`, `SAME_MOST`; the first chapter has too few
 everywhere), the same moves are not asked more than `KINDS_MOST` times in a chapter, and two levels in a row do not play
 the same trick (`tricks()`). Designed levels go first into the places (`DESIGNED_LEAST`).
 
-**The tests.** The numbers of all 120 levels, in the order of the game, are in `test/measures.json`, with a fingerprint
+**The sixth chapter** has no new thing, so no `bypass`; its own vice is `mixed`: things of at least two of the chapters 2 to
+5 (blower, mushroom, burrow, weathercock) have to work on a level's way, in a breather too. It chooses last, from its own
+designed levels (`--add FILE 6`) and those of the chapters 3 to 5 that no other chapter took. It is as long as its places can
+be filled with no rule loosened, and the curve is stretched over that length; its last level asks five moves (`LAST_DEPTH`) if
+there is such a level, else four. `--dry` says which places a longer chapter would leave empty and why each level left over
+is not in. With fewer than `LAST_LEAST` levels there is no sixth chapter, and that is not an error.
+
+**The tests.** The numbers of all the levels, in the order of the game, are in `test/measures.json`, with a fingerprint
 of the code that measures (`core.js`, `solve.mjs`, `depth.mjs`, `measure.mjs`) and of every level with its way.
 `test/rules.test.js` tries the rules on levels that break them. `test/levels.test.js` checks the vices, the curve, the breathers, the
 chapters' starts and the rules of the order against it, and asks of the levels themselves that nothing lies on anything,
@@ -148,7 +157,7 @@ Both `solve.mjs` and `measure.mjs` measure how much room a finger has: `window` 
 `slack` is the share of replays that still get everything when every move is up to 0.1 s off. The tests ask for a window
 of 0.2 s in every level (0.26 s in the first chapter): a way that exists is not yet a way a person can take.
 
-A new chapter is a list in `HAND`, a line in `CHAPTERS` and in `CURVE` of `tools/gen.mjs`, a number in `NEED`, a sheet in
+A new chapter would go after a full sixth one: a list in `HAND`, a line in `CHAPTERS` and in `CURVE` of `tools/gen.mjs`, a number in `NEED`, a sheet in
 `THEMES` (`view.js`); chapters are only added at the end, because the saved stars are kept by a level's number.
 
 In the browser `?all` opens every level, `?bot` plays the ways.

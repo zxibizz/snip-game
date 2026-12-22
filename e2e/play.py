@@ -9,7 +9,7 @@
   versions (three chapters of 8) keeps its stars at the levels' new numbers;
 - a burrow and the weathercock work under a finger;
 - the bot (?bot) finishes the levels with three stars and no errors: every hand-made one and every fourth of the
-  built ones, or all of them with `--all` (a quarter of an hour); `--part 1/3` runs one third of the bot's levels, to
+  built ones and the last, or all of them with `--all` (a quarter of an hour); `--part 1/3` runs one third of the bot's levels, to
   run the parts side by side (every other check runs in each part);
 - the field fits phones upright and on their side, a tablet and a desktop.
 The shell itself (offline, update, iPhone window, languages) is checked by game-kit's e2e/shell.py.
@@ -202,14 +202,15 @@ def main():
         page.wait_for_selector('#home:not([hidden])')
         c.ok(page.evaluate('[__snip.progress.stars[0], __snip.progress.stars[24], __snip.progress.stars[25], __snip.progress.stars[8]]') == [3, 2, 1, -1],
              'an old save: the stars are at the levels\' new numbers')
-        c.ok(page.inner_text('#starsN') == '6/360', 'home: 6 of 360 stars')
+        n, chapters = page.evaluate('import("./levels.js").then((m) => [m.LEVELS.length, Math.ceil(m.LEVELS.length / m.CHAPTER)])')
+        c.ok(page.inner_text('#starsN') == f'6/{n * 3}', f'home: 6 of {n * 3} stars')
         page.click('#btnLevels')
         page.wait_for_timeout(300)
         page.screenshot(path=str(OUT / 'levels.png'), full_page=True)
         lv = lambda n: page.locator(f'.lv[data-level="{n}"]')
         c.ok(lv(1).locator('svg.on').count() == 3 and 'next' in (lv(2).get_attribute('class') or '') and lv(3).is_disabled(), 'the list: level 1 done, 2 next, 3 closed')
         c.ok(not lv(27).is_disabled() and lv(28).is_disabled(), 'a chapter with something done in it stays open: 27 is next there')
-        c.ok(lv(49).is_disabled() and page.locator('.chap.shut').count() == 3 and page.locator('.chap').count() == 5, 'the other chapters are closed until their stars are there')
+        c.ok(lv(49).is_disabled() and page.locator('.chap.shut').count() == chapters - 2 and page.locator('.chap').count() == chapters, 'the other chapters are closed until their stars are there')
         c.ok(page.evaluate('__snip.progress.open.length') == 0, 'six stars had opened no chapter in the old version either')
         lv(2).click()
         page.wait_for_function('__snip.mode === "play" && __snip.index === 1')
@@ -227,11 +228,11 @@ def main():
         page.wait_for_selector('#home:not([hidden])')
         hand = page.evaluate('import("./levels.js").then((m) => m.LEVELS.map((l) => m.HAND.some((h) => h.includes(l))))')
         n = len(hand)
-        which = [i for i in range(n) if ALL or hand[i] or i % 4 == 3][PART - 1::PARTS]
+        which = [i for i in range(n) if ALL or hand[i] or i % 4 == 3 or i == n - 1][PART - 1::PARTS]
         bad = []
         for i in which:
             page.evaluate(f'__snip.start({i})')
-            if i % 24 == 23:
+            if i % 24 == 23 or i == n - 1:
                 page.wait_for_timeout(1300)
                 page.screenshot(path=str(OUT / f'level{i + 1}.png'))
             try:

@@ -24,7 +24,7 @@ import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Game, act, segDist, W, H, DT, APPLE_R, STAR_R, EAT_R, BUBBLE_R, BURROW_R } from '../public/core.js';
 import { play, slack, centre, narrowest, WINDOW } from './solve.mjs';
-import { HAND, CHAPTER } from '../public/hand.js';
+import { HAND, CHAPTER, LAST_LEAST } from '../public/hand.js';
 import { LEVELS } from '../public/levels.js';
 import { SOLUTIONS } from '../public/solutions.js';
 import { createHash } from 'node:crypto';
@@ -54,26 +54,33 @@ export const LEAST_DEPTH = [
   [[1, 2], [11, 3], [24, 4]],
   [[1, 2], [9, 3], [20, 4]],
   [[1, 2], [5, 3], [13, 4], [24, 5]],   // 24: 4 when there is no level of 5 moves
+  [[1, 3], [5, 4]],                     // its last place: LAST_DEPTH, if there is such a level
 ];
+// The sixth chapter, where the things of the others work together: nothing new, no hand-made or built levels, only designed
+// ones the chapters 3 to 5 leave over and its own. It is as long as there are levels for it (`size`, LAST_LEAST to CHAPTER;
+// the curve is stretched over that) or not there. The functions below take the size of the chapter, CHAPTER if not given.
+export const SIXTH = 5, LAST_DEPTH = 5, LAST_FROM = [2, 3, 4];
+export const MIX = ['puff', 'bounce', 'burrow', 'flip'];   // the events of the chapters 2 to 5; a level of the sixth has two of them
+export const mixOf = (m) => { const k = String(m.kinds).split(' '); return MIX.filter((x) => k.includes(x)).length; };
 // the curve of `score` (tools/measure.mjs): [at the first place, at the last place] of each chapter (the first chapter: from
 // its place FIRST.places + 1 on; its first FIRST.places places go from FIRST.from to FIRST.to, one move each, and their levels
 // stay the ones of public/levels-gen.js). Every REST_EVERY-th place (6, 12, 18; not the last one, not in the first chapter's
 // first places) is a breather REST lower, but not under FLOOR (hardly a level of two moves is easier than that by this
 // measure); a level may be TOLERANCE off its place. The lines go through what levels without vices have: 2 moves come at 1.7
 // to 3.8, 3 at 3.5 to 4.4, 4 from about 4.5 on, so the place where LEAST_DEPTH steps up is where such levels are.
-export const CURVE = [[1.9, 3.0], [2.2, 4.0], [2.5, 4.7], [2.7, 5.0], [3.0, 5.4]];
+export const CURVE = [[1.9, 3.0], [2.2, 4.0], [2.5, 4.5], [2.7, 5.0], [3.0, 5.4], [4.0, 5.6]];
 export const FIRST = { places: 8, from: 0, to: 1.3 };
 export const REST = 1, REST_EVERY = 6, TOLERANCE = 0.4, FLOOR = 1.8;
-export const breather = (c, place) => place % REST_EVERY === REST_EVERY - 1 && place < CHAPTER - 1 && !(c === 0 && place < FIRST.places);
-export function target(c, place) {
+export const breather = (c, place, size = CHAPTER) => place % REST_EVERY === REST_EVERY - 1 && place < size - 1 && !(c === 0 && place < FIRST.places);
+export function target(c, place, size = CHAPTER) {
   if (c === 0 && place < FIRST.places) return FIRST.from + ((FIRST.to - FIRST.from) * place) / (FIRST.places - 1);
-  const k = c === 0 ? FIRST.places : 0, base = CURVE[c][0] + ((CURVE[c][1] - CURVE[c][0]) * (place - k)) / (CHAPTER - 1 - k);
-  return breather(c, place) ? Math.max(FLOOR, base - REST) : base;
+  const k = c === 0 ? FIRST.places : 0, base = CURVE[c][0] + ((CURVE[c][1] - CURVE[c][0]) * (place - k)) / (size - 1 - k);
+  return breather(c, place, size) ? Math.max(FLOOR, base - REST) : base;
 }
 // the depth a place asks for; a breather asks one move less, but not less than two
-export function needDepth(c, place) {
+export function needDepth(c, place, size = CHAPTER) {
   const need = LEAST_DEPTH[c].filter(([from]) => from <= place + 1).at(-1)[1];
-  return breather(c, place) ? Math.max(Math.min(2, need), need - 1) : need;
+  return breather(c, place, size) ? Math.max(Math.min(2, need), need - 1) : need;
 }
 // "the same" is the same start of the level and the same kinds of moves and events; not again within SAME_GAP places, at
 // most SAME_MOST times in a chapter
@@ -92,21 +99,24 @@ export const sameOf = (e) => `${Array.isArray(e.kinds) ? e.kinds[0] : 'hand'}|${
 // A breather asks no more than 2 of `least`: the third move of the late places is not for a rest.
 // the names of the thresholds a level (the numbers of measure.mjs) does not hold; intro: a hand-made level that brings
 // something new in (free of "it plays itself"); place: from 0, where it stands in its chapter
-export function vices(m, { chapter: c, place = 0, intro = false }) {
+// of `size` levels
+export function vices(m, { chapter: c, place = 0, intro = false, size = CHAPTER }) {
   const T = THRESHOLDS, v = [], free = intro || (c === EASY.chapter && place < EASY.places);
   if (!m || !m.way) return ['way'];
   if (!free) {
     if (m.luck > T.luck(c)) v.push('luck');
     if (m.lazy) v.push('lazy');
-    const least = breather(c, place) ? Math.min(2, T.least(c, place)) : T.least(c, place);
+    const least = breather(c, place, size) ? Math.min(2, T.least(c, place)) : T.least(c, place);
     if (least && (m.least === null || m.least < least)) v.push('least');
   }
   if (!intro) {
     // not deep enough, or the search ended before it knew how deep (the depth is then only the least it can be)
-    const need = needDepth(c, place), rest = breather(c, place);
+    const need = needDepth(c, place, size), rest = breather(c, place, size);
     if (!(m.depth >= need) || m.deepest !== m.depth) v.push('shallow');
     // it can be won without the chapter's new thing, or the search ended before it knew
-    if (c > 0 && !rest && !(m.bypass === 0 && m.bypassAll)) v.push('bypass');
+    if (c > 0 && c !== SIXTH && !rest && !(m.bypass === 0 && m.bypassAll)) v.push('bypass');
+    // the last chapter has no new thing: the things of two chapters at least work on the way, in a breather too
+    if (c === SIXTH && mixOf(m) < 2) v.push('mixed');
     if (!rest && !(m.plain <= T.plain(need))) v.push('plain');
   }
   if (m.aim < T.aim) v.push('aim');
@@ -126,6 +136,7 @@ export const CHAPTERS = [
   { name: 'night', things: ['shroom', 'puff', 'bud', 'bubble'], own: ['shroom'], thorns: 0.6, timed: 0.2, minSlack: 0.5, window: THRESHOLDS.window(2), seed: 303 },
   { name: 'dusk', things: ['burrow', 'shroom', 'puff', 'bud', 'bubble'], own: ['burrow'], thorns: 0.6, timed: 0.2, minSlack: 0.5, window: THRESHOLDS.window(3), seed: 404 },
   { name: 'sky', things: ['flip', 'burrow', 'shroom', 'puff', 'bud', 'bubble'], own: ['flip'], thorns: 0.6, timed: 0.2, minSlack: 0.5, window: THRESHOLDS.window(4), seed: 505 },
+  { name: 'together', things: ['flip', 'burrow', 'shroom', 'puff', 'bud', 'bubble'], own: [], thorns: 0.6, timed: 0.2, minSlack: 0.5, window: THRESHOLDS.window(5), seed: 606 },
 ];
 
 const R = (v) => Math.round(v * 100) / 100;
@@ -525,7 +536,7 @@ export const MIDS = [
   [{ moves: 2, window: 1.0, need: 'puff', events: [2, 3] }],
   [{ moves: 2, window: 1.0, need: 'shroom', events: [2, 3] }],
 ];
-const OWNS = [null, 'puff', 'bounce', 'burrow', 'flip'];
+const OWNS = [null, 'puff', 'bounce', 'burrow', 'flip', null];
 const POOL = process.env.POOL || os.homedir() + '/tmp/snip/pool';
 const hashOf = (o) => { let h = 2166136261; const t = JSON.stringify(o); for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); return h >>> 0; };
 const emptyL = () => ({ apple: null, goal: FAR, ropes: [], buds: [], stars: [], bubbles: [], blowers: [], shrooms: [], thorns: [], burrows: [], flip: null });
@@ -773,8 +784,9 @@ const DESIGNED = fileURLToPath(new URL('./designed.json', import.meta.url));
 export const readDesigned = () => JSON.parse(fs.readFileSync(DESIGNED, 'utf8'));
 export const writeDesigned = (list) => fs.writeFileSync(DESIGNED, '[\n' + list.map((e) => '  ' + JSON.stringify(e)).join(',\n') + '\n]\n');
 export const keyOf = (d) => hashOf([d.level, d.way]).toString(16);
-// the chapters a designed level may stand in: its own, and the neighbours that know all its things
-const homesOf = (d) => [d.c, d.c - 1, d.c + 1].filter((k) => k === d.c || (k >= 0 && k < CHAPTERS.length && earliest(d.level) <= k));
+// the chapters a designed level is measured for: its own, and the neighbours that know all its things (the last chapter is
+// nobody's neighbour: it takes what they leave over, see lastOf)
+const homesOf = (d) => [d.c, d.c - 1, d.c + 1].filter((k) => k === d.c || (d.c !== SIXTH && k >= 0 && k < SIXTH && earliest(d.level) <= k));
 // tasks done in `jobs` child processes; the results are kept in files, so what is there is not made again
 async function runTasks(tasks, jobs, log) {
   const todo = tasks.filter((t) => t.numbers || !fs.existsSync(file(t)));
@@ -808,7 +820,7 @@ const load = (task) => JSON.parse(fs.readFileSync(file(task), 'utf8'));
 // What stands first: the hand-made introductions, then the levels made by designers (AI), then the other hand-made ones,
 // then the built ones. A designed level whose window is exactly on the edge of what is allowed goes after all of them.
 export const tierOf = (e, c) => {
-  if (e.designed) return e.m.room !== null && e.m.room - THRESHOLDS.window(c) < 0.005 ? 3 : e.moved && !(e.m.own !== null && e.m.own >= THRESHOLDS.own) ? 2 : 0;
+  if (e.designed) return e.m.room !== null && e.m.room - THRESHOLDS.window(c) < 0.005 ? 3 : e.moved && c !== SIXTH && !(e.m.own !== null && e.m.own >= THRESHOLDS.own) ? 2 : 0;
   return e.hand !== undefined ? 1 : 2;
 };
 // the trick designers like: a bud by the hedgehog catches the apple (two in a row are not put, if there is a way out)
@@ -824,13 +836,14 @@ export const DESIGNED_LEAST = 16;   // designed levels in a chapter, where there
 export const OPENING = { from: 1, length: 5, own: 4 };
 // entries: { hand?, designed?, level, way, m, kinds }; returns the 24 in order, each with `place`, `off` (how far from its
 // place on the curve) and `intro`; `tries`: the orders of the places that are tried (the best result stays); `first`: the levels
-// that keep the first places (the easy start of the first chapter), as far as they are among the entries
-export function arrange(c, entries, tries = Number(process.env.ARRANGE_TRIES) || 300, first = c === 0 ? LEVELS.slice(0, FIRST.places) : []) {
+// that keep the first places (the easy start of the first chapter), as far as they are among the entries; `size`: how many
+// places; `lastDepth`: the least depth of the last place, if more than the rules ask
+export function arrange(c, entries, tries = Number(process.env.ARRANGE_TRIES) || 300, first = c === 0 ? LEVELS.slice(0, FIRST.places) : [], { size = CHAPTER, lastDepth = 0 } = {}) {
   const intro = (e) => e.hand !== undefined && (e.level.hint || e.hand === 0);
   const intros = entries.filter(intro).sort((a, b) => a.hand - b.hand);
   // an introduction stands where it fits the curve, after the first one (the first chapter: from its place
   // FIRST.places on), and what it shows is not met before it: the bubbles are not before the bubble's lesson
-  const base = new Array(CHAPTER).fill(null);
+  const base = new Array(size).fill(null);
   let popAt = null;
   first.forEach((level, p) => {
     const text = JSON.stringify(level), e = entries.find((x) => !intro(x) && x.m && JSON.stringify(x.level) === text);
@@ -851,29 +864,54 @@ export function arrange(c, entries, tries = Number(process.env.ARRANGE_TRIES) ||
   const rnd = rng(1000 + c);
   let best = null;
   for (let t = 0; t < tries; t++) {
-    const res = once(c, free, base, popAt, t ? rnd : null);
+    const res = once(c, free, base, popAt, t ? rnd : null, { size, lastDepth });
     if (!best || less(res.score, best.score)) best = res;
     // all the rules hold: still many orders more, for as many designed levels as there is room for
     if (best.score[0] === 0 && best.score[1] === 0 && best.score[2] === 0 && best.score[3] === 0 && t >= 250) break;
   }
   return best.out;
 }
+// The last chapter: as many places as can be filled by all the rules, none empty. `next`: the best try with one place more
+// (what it would take to be longer), null at CHAPTER; `placed`: [] when there are fewer than LAST_LEAST.
+export function arrangeLast(entries) {
+  const deepOnes = entries.some((e) => e.m.depth >= LAST_DEPTH);
+  let next = null;
+  for (let size = CHAPTER; size >= LAST_LEAST; size--) {
+    let tried = null;
+    for (const lastDepth of deepOnes ? [LAST_DEPTH, 0] : [0]) {
+      tried = arrange(SIXTH, entries, undefined, [], { size, lastDepth }).map((e) => e && { ...e, chapter: SIXTH, size });
+      if (tried.every(Boolean)) return { placed: tried, next };
+    }
+    next = tried;
+  }
+  return { placed: [], next };
+}
 const less = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
 
 // one way of placing: `rnd` (or null) shakes the order of the places and the choice a little
-function once(c, free, base, popAt, rnd) {
+function once(c, free, base, popAt, rnd, { size, lastDepth }) {
   const T = THRESHOLDS, out = base.slice(), used = new Set();
-  const isOwn = (e) => c === 0 || (e.m.own !== null && e.m.own >= T.own);
-  const opening = (p) => c > 0 && p >= OPENING.from && p < OPENING.from + OPENING.length;
+  const isOwn = (e) => c === 0 || c === SIXTH || (e.m.own !== null && e.m.own >= T.own);
+  const opening = (p) => c > 0 && c !== SIXTH && p >= OPENING.from && p < OPENING.from + OPENING.length;
   const places = [];
-  for (let p = 0; p < CHAPTER; p++) if (!out[p]) places.push(p);
-  const near = (p) => (e) => e.m.score - target(c, p);
+  for (let p = 0; p < size; p++) if (!out[p]) places.push(p);
+  const near = (p) => (e) => e.m.score - target(c, p, size);
+  // the last chapter keeps what the tests ask of neighbours by itself: a breather is easier than both sides, any other level
+  // is not easier than the one before it (but a breather) by more than TOLERANCE
+  const smooth = (e, p) => {
+    const rest = (q) => breather(c, q, size), step = (a, b) => b.m.score >= a.m.score - TOLERANCE - 1e-9;
+    for (const q of [p - 1, p + 1]) if (out[q] && rest(p) !== rest(q) && !(rest(p) ? e.m.score < out[q].m.score : out[q].m.score < e.m.score)) return false;
+    if (rest(p)) return true;
+    const a = out[rest(p - 1) ? p - 2 : p - 1], b = out[rest(p + 1) ? p + 2 : p + 1];
+    return !(a && !step(a, e)) && !(b && !step(e, b));
+  };
   // relax: 0 all the rules; 1 not the share of levels with the new thing; 2 not "the same" either; 3 not the place's `least`
   const ok = (e, p, relax = 0) => {
     if (used.has(e)) return false;
     if (Math.abs(near(p)(e)) > TOLERANCE + 1e-9) return false;   // off the curve
     if (c === 0 && e.level.bubbles && e.level.bubbles.length && (popAt === null || p < popAt)) return false;
-    const bad = vices(e.m, { chapter: c, place: p });
+    const bad = vices(e.m, { chapter: c, place: p, size });
+    if (c === SIXTH && (!smooth(e, p) || (p === size - 1 && e.m.depth < lastDepth))) return false;
     if (bad.length && !(relax >= 3 && bad.every((v) => v === 'least'))) return false;
     if (c === 0 && p < EASY.places && e.way.length > 2) return false;
     if (relax < 2) {
@@ -901,7 +939,8 @@ function once(c, free, base, popAt, rnd) {
     if (list.length) put(p, list[0], 0);
   }
   // what is left: a rule loosened step by step (written down in `relaxed`, the report counts them)
-  for (let relax = 1; relax <= 3; relax++) {
+  // (not in the last chapter: it is shorter instead)
+  for (let relax = 1; relax <= 3 && c !== SIXTH; relax++) {
     for (const p of places) {
       if (out[p]) continue;
       const list = free.filter((e) => ok(e, p, relax)).sort(byKey(p));
@@ -910,7 +949,7 @@ function once(c, free, base, popAt, rnd) {
   }
   const got = out.filter(Boolean), designed = got.filter((e) => e.designed && tierOf(e, c) === 0).length;
   const pairs = out.filter((e, p) => e && out[p + 1] && alike(e, out[p + 1])).length;
-  const score = [CHAPTER - got.length, got.filter((e) => e.relaxed).length, Math.max(0, Math.min(DESIGNED_LEAST, free.filter((e) => e.designed).length) - designed), pairs, -designed, R(got.reduce((a, e) => a + Math.abs(e.off || 0), 0))];
+  const score = [size - got.length, got.filter((e) => e.relaxed).length, Math.max(0, Math.min(DESIGNED_LEAST, free.filter((e) => e.designed).length) - designed), pairs, -designed, R(got.reduce((a, e) => a + Math.abs(e.off || 0), 0))];
   return { out, score };
 }
 
@@ -929,17 +968,17 @@ function write(all) {
 // ---------- the report ----------
 const SUMMARY = process.env.SUMMARY || os.homedir() + '/tmp/snip/v040c-summary.txt';
 const source = (e) => (e.designed ? 'AI' + (e.moved ? ` (ch${e.home + 1})` : '') : e.hand !== undefined ? 'hand' : 'built');
-const fmt = (e) => `${String(e.place + 1).padStart(2)} ${source(e).padEnd(9)} score ${String(e.m.score).padStart(4)} hard ${String(e.m.hard).padStart(4)} depth ${e.m.depth} plain ${e.m.plain} want ${target(e.chapter, e.place).toFixed(2)} off ${e.off === undefined ? '  - ' : String(e.off).padStart(5)} moves ${e.way.length} window ${e.m.room} luck ${e.m.luck} least ${e.m.least} own ${e.m.own}${e.relaxed ? ' RELAXED' + e.relaxed : ''}  ${e.m.kinds}`;
+const fmt = (e) => `${String(e.place + 1).padStart(2)} ${source(e).padEnd(9)} score ${String(e.m.score).padStart(4)} hard ${String(e.m.hard).padStart(4)} depth ${e.m.depth} plain ${e.m.plain} want ${target(e.chapter, e.place, e.size).toFixed(2)} off ${e.off === undefined ? '  - ' : String(e.off).padStart(5)} moves ${e.way.length} window ${e.m.room} luck ${e.m.luck} least ${e.m.least} own ${e.m.own}${e.relaxed ? ' RELAXED' + e.relaxed : ''}  ${e.m.kinds}`;
 function summary(all) {
   const lines = [], total = { AI: 0, hand: 0, built: 0 };
   all.forEach((ch, c) => {
     lines.push(`chapter ${c + 1}`, '  place source   score want   off  own   vices  moves');
     for (const e of ch) {
-      const v = vices(e.m, { chapter: c, place: e.place, intro: !!e.intro });
-      lines.push(`  ${String(e.place + 1).padStart(2)}   ${source(e).padEnd(9)} ${String(e.m.score).padStart(4)} ${target(c, e.place).toFixed(2)} ${e.off === undefined ? '   - ' : String(e.off).padStart(5)} ${String(e.m.own).padStart(4)}  ${v.length ? v.join(',') : '0'}   ${e.m.kinds}${e.intro ? '  (intro)' : ''}${e.relaxed ? '  RELAXED' + e.relaxed : ''}`);
+      const v = vices(e.m, { chapter: c, place: e.place, intro: !!e.intro, size: e.size });
+      lines.push(`  ${String(e.place + 1).padStart(2)}   ${source(e).padEnd(9)} ${String(e.m.score).padStart(4)} ${target(c, e.place, e.size).toFixed(2)} ${e.off === undefined ? '   - ' : String(e.off).padStart(5)} ${String(e.m.own).padStart(4)}  ${v.length ? v.join(',') : '0'}   ${e.m.kinds}${e.intro ? '  (intro)' : ''}${e.relaxed ? '  RELAXED' + e.relaxed : ''}`);
     }
-    const n = (f) => ch.filter(f).length, ai = n((e) => e.designed), moved = n((e) => e.moved), bad = ch.reduce((a, e) => a + (e.intro ? 0 : vices(e.m, { chapter: c, place: e.place }).length), 0), intros = n((e) => e.intro);
-    const maxOff = Math.max(...ch.map((e) => Math.abs(e.off || 0))), own = n((e) => c === 0 || (e.m.own !== null && e.m.own >= THRESHOLDS.own));
+    const n = (f) => ch.filter(f).length, ai = n((e) => e.designed), moved = n((e) => e.moved), bad = ch.reduce((a, e) => a + (e.intro ? 0 : vices(e.m, { chapter: c, place: e.place, size: e.size }).length), 0), intros = n((e) => e.intro);
+    const maxOff = Math.max(...ch.map((e) => Math.abs(e.off || 0))), own = n((e) => c === 0 || c === SIXTH || (e.m.own !== null && e.m.own >= THRESHOLDS.own));
     const kinds = {}; for (const e of ch) kinds[e.m.kinds] = (kinds[e.m.kinds] || 0) + 1;
     const pairs = ch.filter((e, p) => ch[p + 1] && alike(e, ch[p + 1])).length;
     lines.push(`  total ${ch.length}: AI ${ai} (from a neighbour chapter ${moved}), hand ${n((e) => e.hand !== undefined)}, built ${n((e) => !e.designed && e.hand === undefined)}; vices ${bad} (the ${intros} introductions are free of some)${''}; farthest from the curve ${maxOff}; own>=${THRESHOLDS.own} in ${own}; most of one kinds ${Math.max(...Object.values(kinds))}; pairs of the same trick (a bud by the hedgehog, a slack vine) in a row ${pairs}; relaxed ${n((e) => e.relaxed)}`, '');
@@ -978,15 +1017,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '-
   const selectOnly = args.includes('--select'), dry = args.includes('--dry');
   const only = args.filter((a) => /^\d+$/.test(a)).map(Number);
   const chapters = only.length ? only.map((n) => n - 1) : CHAPTERS.map((_, c) => c);
+  const building = chapters.filter((c) => c !== SIXTH);   // no level is built for the last chapter
   const t0 = Date.now(), log = (x) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0)} s] ${x}`);
   const designed = readDesigned().map((d) => ({ ...d, designed: true, key: keyOf(d), kinds: [startOf(d.level)] }));
   if (!selectOnly) {
     const tasks = [];
-    for (const c of chapters) {
+    for (const c of building) {
       for (let b = 0; b < batches; b++) tasks.push({ c, batch: b, count });
       if (c >= 1) for (let b = 0; b < ownBatches; b++) tasks.push({ c, batch: b, count, own: true });
     }
-    for (const c of chapters) if (c < MIDS.length) for (let b = 0; b < midBatches; b++) tasks.push({ c, batch: b, count, mid: true });
+    for (const c of building) if (c < MIDS.length) for (let b = 0; b < midBatches; b++) tasks.push({ c, batch: b, count, mid: true });
     if (chapters.includes(0)) for (let b = 0; b < oneBatches; b++) tasks.push({ c: 0, batch: b, count, one: true });
     if (chapters.includes(0)) for (let b = 0; b < easyBatches; b++) tasks.push({ c: 0, batch: b, count, easy: true });
     await runTasks(tasks, jobs, log);
@@ -1025,10 +1065,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '-
   };
   const results = [];
   // first the chapters with their own designed levels; then what is left over of them goes to the neighbours
-  for (const c of CHAPTERS.map((_, k) => k)) { results[c] = placeIn(c, []); for (const e of results[c]) if (e && e.designed) taken.set(e.key, c); }
-  for (const c of CHAPTERS.map((_, k) => k).sort((a, b) => homes[a].length - homes[b].length)) {
+  const five = CHAPTERS.map((_, k) => k).filter((k) => k !== SIXTH);
+  for (const c of five) { results[c] = placeIn(c, []); for (const e of results[c]) if (e && e.designed) taken.set(e.key, c); }
+  for (const c of five.slice().sort((a, b) => homes[a].length - homes[b].length)) {
     if (results[c].filter((e) => e && e.designed).length >= CHAPTER - 1 && results[c].every(Boolean)) continue;
-    const extra = [c - 1, c + 1].filter((k) => k >= 0 && k < CHAPTERS.length).flatMap((k) => homes[k]
+    const extra = [c - 1, c + 1].filter((k) => k >= 0 && k < SIXTH).flatMap((k) => homes[k]
       .filter((e) => homesOf(e).includes(c) && (!taken.has(e.key) || taken.get(e.key) === c)).map((e) => there(e, c)))
       .filter((e) => e.home === 0 || (e.m.own !== null && e.m.own >= THRESHOLDS.own));
     // the ones the neighbour does not use itself, and only those
@@ -1038,12 +1079,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '-
     results[c] = placed;
     for (const e of placed) if (e && e.designed && e.moved) taken.set(e.key, c);
   }
+  // then the last chapter: its own designed levels and what the chapters 3 to 5 did not take
+  const placedKeys = new Set(five.flatMap((c) => results[c]).filter((e) => e && e.designed).map((e) => e.key));
+  const rest = [...homes[SIXTH], ...LAST_FROM.flatMap((k) => homes[k]).filter((e) => !placedKeys.has(e.key)).map(lastOf)];
+  const { placed: lastPlaced, next: longer } = arrangeLast(rest);
+  results[SIXTH] = lastPlaced;
   if (process.env.DEBUG_GEN) {
     const usedKeys = new Set(results.flat().filter((e) => e && e.designed).map((e) => e.key));
     for (const e of own.filter((x) => !usedKeys.has(x.key))) console.log(`  unused ch${e.c + 1} score ${e.m.score} depth ${e.m.depth} own ${e.m.own} room ${e.m.room} luck ${e.m.luck} least ${e.m.least} ${[9, 20].map((p) => vices(e.m, { chapter: e.c, place: p }).join(',') || '0').join(' | ')}  ${e.m.kinds}`);
   }
   CHAPTERS.forEach((_, c) => {
     if (only.length && !chapters.includes(c)) return;
+    if (c === SIXTH) { sayLast(lastPlaced, longer, rest, log); if (lastPlaced.length) all.push(lastPlaced); return; }
     const placed = results[c], holes = placed.filter((e) => !e).length;
     log(`chapter ${c + 1}: ${pool(c).length + homes[c].length} in the pool, ${holes} places empty`);
     for (const e of placed) if (e) console.log('  ', fmt(e));
@@ -1052,23 +1099,44 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '-
     all.push(placed.filter(Boolean));
   });
   for (const l of summary(all)) console.log(l);
-  if (!process.exitCode && all.length === CHAPTERS.length && !dry) write(all);
+  if (!process.exitCode && all.length >= SIXTH && !only.length && !dry) write(all);
   else log(`nothing is written to public/levels-gen.js: ${dry ? '--dry' : process.exitCode ? 'there are empty places' : 'only a run of all the chapters writes it (the levels built and measured stay in the pool)'}`);
   log('done');
 }
 
 // what the empty places of a chapter wait for: the depth and the score, and what is wrong with the levels that are there
 function lack(c, placed, entries) {
-  const lines = [];
+  const lines = [], size = placed.length;
   placed.forEach((there, p) => {
     if (there && !(there.relaxed >= 2)) return;
-    const near = entries.filter((e) => e.m && Math.abs(e.m.score - target(c, p)) <= TOLERANCE), deepOnes = near.filter((e) => e.m.depth >= needDepth(c, p));
+    const near = entries.filter((e) => e.m && Math.abs(e.m.score - target(c, p, size)) <= TOLERANCE), deepOnes = near.filter((e) => e.m.depth >= needDepth(c, p, size));
     const why = {};
-    for (const e of deepOnes) for (const v of vices(e.m, { chapter: c, place: p })) why[v] = (why[v] || 0) + 1;
-    const fit = deepOnes.filter((e) => !vices(e.m, { chapter: c, place: p }).length).length;
-    lines.push(`${there ? 'STOPGAP (too alike, or `least`)' : 'EMPTY'} place ${p + 1}${breather(c, p) ? ' (breather)' : ''}: depth ${needDepth(c, p)} or more, score ${(target(c, p) - TOLERANCE).toFixed(2)} to ${(target(c, p) + TOLERANCE).toFixed(2)}; at this score ${near.length} levels, deep enough ${deepOnes.length}, without vices ${fit} (taken or too alike); vices: ${Object.entries(why).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ') || '-'}`);
+    for (const e of deepOnes) for (const v of vices(e.m, { chapter: c, place: p, size })) why[v] = (why[v] || 0) + 1;
+    const fit = deepOnes.filter((e) => !vices(e.m, { chapter: c, place: p, size }).length).length;
+    lines.push(`${there ? 'STOPGAP (too alike, or `least`)' : 'EMPTY'} place ${p + 1}${breather(c, p, size) ? ' (breather)' : ''}: depth ${needDepth(c, p, size)} or more, score ${(target(c, p, size) - TOLERANCE).toFixed(2)} to ${(target(c, p, size) + TOLERANCE).toFixed(2)}; at this score ${near.length} levels, deep enough ${deepOnes.length}, without vices ${fit} (taken or too alike); vices: ${Object.entries(why).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ') || '-'}`);
   });
   return lines;
+}
+
+// a designed level of the chapters 3 to 5 as it would stand in the last one: the numbers without a new thing are the same but
+// for the ones about it, so it is not measured again
+export function lastNumbers(m) { return { ...m, own: null, bypass: null, bypassAll: true, bypassWay: null }; }
+function lastOf(e) { return { ...e, c: SIXTH, moved: true, home: e.c, m: lastNumbers(e.m) }; }
+// the report of the last chapter: its levels, what the places of a longer one wait for, and why each level left over is not in
+function sayLast(placed, longer, rest, log) {
+  log(`chapter ${SIXTH + 1}: ${rest.length} designed levels for it (its own and left over by chapters 3 to 5), ${placed.length ? placed.length + ' places filled' : `fewer than ${LAST_LEAST} places can be filled: there is no such chapter`}`);
+  for (const e of placed) console.log('  ', fmt(e));
+  if (longer) {
+    console.log(`   with ${longer.length} places ${longer.filter((e) => !e).length} would be empty:`);
+    for (const l of lack(SIXTH, longer, rest)) console.log('    ', l);
+  }
+  const size = placed.length || LAST_LEAST, used = new Set(placed.map((e) => e.key));
+  for (const e of rest.filter((x) => !used.has(x.key))) {
+    const at = Array.from({ length: size }, (_, p) => ({ p, off: Math.abs(e.m.score - target(SIXTH, p, size)), v: vices(e.m, { chapter: SIXTH, place: p, size }) }));
+    const clean = at.filter((x) => !x.v.length), on = clean.filter((x) => x.off <= TOLERANCE + 1e-9);
+    const why = on.length ? `fits places ${on.map((x) => x.p + 1).join(' ')}${placed.length ? ': taken, or too alike there' : ` of ${LAST_LEAST}, but there is no chapter`}` : clean.length ? 'off the curve where it has no vices' : at.reduce((a, b) => (b.v.length < a.v.length ? b : a)).v.join(', ');
+    console.log(`   left over ch${(e.home ?? SIXTH) + 1} score ${e.m.score} depth ${e.m.depth}: ${why}  | ${e.m.kinds}`);
+  }
 }
 
 // ---------- the numbers of the code before ----------
@@ -1096,7 +1164,7 @@ async function rekey(old, jobs) {
 // the fit ones go to tools/designed.json (the numbers to the pool): one that is there already, one without three stars on its
 // way, one with a hint, and one with a vice at every place of the chapter do not
 async function addDesigned(from, c, jobs) {
-  if (!from || !(c >= 0 && c < CHAPTERS.length)) { console.error('usage: node tools/gen.mjs --add levels.json CHAPTER (1 to 5)'); process.exit(2); }
+  if (!from || !(c >= 0 && c < CHAPTERS.length)) { console.error('usage: node tools/gen.mjs --add levels.json CHAPTER (1 to 6)'); process.exit(2); }
   const list = readDesigned(), seen = new Set(list.map((d) => JSON.stringify(d.level)));
   const fresh = [], why = [];
   for (const [i, e] of JSON.parse(fs.readFileSync(from, 'utf8')).entries()) {

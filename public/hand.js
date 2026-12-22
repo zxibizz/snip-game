@@ -15,12 +15,15 @@
 // A chapter is CHAPTER levels: the hand-made ones below (HAND) bring the chapter's new thing in where it cannot go
 // wrong; tools/gen.mjs puts them in order with the ones it builds (levels-gen.js, levels.js), the intro ones first and
 // the others by the curve of difficulty, and leaves out those that are unfit. A new chapter goes at the end: the
-// saved stars are kept by a level's number.
+// saved stars are kept by a level's number. The first five chapters are full; the sixth, where the things of all of them
+// work together, brings nothing new and has no hand-made levels: it is as long as there are good levels for it, from
+// LAST_LEAST to CHAPTER, or it is not there at all.
 // After changing a hand-made level run `node tools/solve.mjs`: it finds the way to three stars again
 // (solutions.js); the built levels carry their way with them. The tests fail for a level that has no way or whose
 // moments are too tight.
 export const CHAPTER = 24;                    // levels in a chapter
-export const NEED = [0, 40, 85, 130, 175];    // stars that open each chapter
+export const LAST_LEAST = 8;                  // the last chapter is at least this long
+export const NEED = [0, 40, 85, 130, 175, 220];   // stars that open each chapter
 export const chapterOf = (i) => Math.floor(i / CHAPTER);
 // behind the menu: an apple waiting, the hedgehog looking at it
 export const MENU = { apple: [7.9, 13], goal: [2.3, 15.3], ropes: [[7.9, 10.2]], stars: [] };
@@ -70,4 +73,6 @@ export const HAND = [
     { hint: 'flip', apple: [5, 11], goal: [5, 2.8], ropes: [[5, 9]], flip: [8.5, 11], stars: [[5, 7.6], [5, 6], [5, 4.6]] },
     { apple: [5, 9], goal: [5, 14.5], ropes: [[5, 7]], flip: [8.7, 13], stars: [[5, 4.5], [5, 2.6], [5, 11.5]] },
   ],
+  // all together: no levels made by hand (tools/gen.mjs chooses them)
+  [],
 ];

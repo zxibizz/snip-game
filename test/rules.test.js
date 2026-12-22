@@ -2,9 +2,9 @@
 // out here as they were in version 0.4.0, so the test does not change with the game.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CURVE, FIRST, LEAST_DEPTH, THRESHOLDS, CHAPTERS, vices, needDepth, target, breather } from '../tools/gen.mjs';
+import { CURVE, FIRST, LEAST_DEPTH, THRESHOLDS, CHAPTERS, vices, needDepth, target, breather, arrangeLast, lastNumbers, SIXTH, TOLERANCE } from '../tools/gen.mjs';
 import { measure, scoreOf } from '../tools/measure.mjs';
-import { CHAPTER } from '../public/hand.js';
+import { CHAPTER, LAST_LEAST } from '../public/hand.js';
 
 // level 63: a good level of two moves; level 94: three moves, all in plain sight; level 120: the last one of the game, which
 // the owner won with three plain moves and without the weathercock
@@ -85,4 +85,38 @@ test('rules: `score` is hard, the plan out of sight and the moves past the first
   assert.equal(scoreOf({ hard: 0, plain: 0, plainFull: 0, depth: 1 }), 1.41);            // not under 2%
   assert.equal(last.score, scoreOf(last));
   assert.ok(THRESHOLDS.long.depth === 4);
+});
+
+test('rules: mixed — in the sixth chapter the things of two chapters at least work on the way, in a breather too', () => {
+  const m = { ...lastNumbers(good), depth: 5, deepest: 5 }, six = (kinds, place) => at({ ...m, kinds }, 6, place);
+  for (const place of [1, 6, 24]) {
+    assert.deepEqual(six('cut puff flip', place), [], `place ${place}`);
+    assert.deepEqual(six('cut puff pop puff', place), ['mixed'], `place ${place}: one thing twice`);
+    assert.deepEqual(six('cut grab bubble pop bounce', place), ['mixed'], `place ${place}: the garden does not count`);
+  }
+  assert.ok(!at({ ...good, kinds: 'cut flip' }, 5, 10).includes('mixed'), 'only the sixth chapter');
+  assert.ok(!at({ ...good, kinds: 'cut puff flip', bypass: null, bypassAll: false }, 6, 10).includes('bypass'), 'nothing new to go around');
+});
+
+test('rules: the curve of the sixth chapter is stretched over its length', () => {
+  for (let size = LAST_LEAST; size <= CHAPTER; size++) {
+    assert.equal(target(SIXTH, 0, size), CURVE[SIXTH][0]);
+    assert.ok(Math.abs(target(SIXTH, size - 1, size) - CURVE[SIXTH][1]) < 1e-9 && !breather(SIXTH, size - 1, size), `${size} levels`);
+  }
+});
+
+test('rules: the sixth chapter is as long as there are levels for it, or is not there', () => {
+  const things = ['puff', 'bounce', 'burrow', 'flip'], entries = (n) => Array.from({ length: n }, (_, i) => {
+    const k = i % 12, a = things[k % 4], b = things[(k % 4 + 1 + (k >> 2)) % 4], score = Math.round(300 + (270 * i) / (n - 1)) / 100;
+    return { designed: true, moved: true, home: 4, c: SIXTH, key: String(i), idea: '', kinds: ['hang'], way: [[0, 'r0']],
+      level: { apple: [5, 5], goal: [5, 14], ropes: [[5, 3]], stars: [], n: i }, m: { ...lastNumbers(good), score, kinds: `cut ${a} ${b}${i % 3 ? ' cut' : ''}${i % 5 ? ' pop' : ''}` } };
+  });
+  assert.deepEqual(arrangeLast(entries(5)).placed, []);
+  const { placed } = arrangeLast(entries(40));
+  assert.ok(placed.length >= LAST_LEAST && placed.length <= CHAPTER && placed.every(Boolean), `${placed.length} places`);
+  assert.equal(new Set(placed.map((e) => e.key)).size, placed.length, 'no level twice');
+  placed.forEach((e, p) => {
+    assert.deepEqual(vices(e.m, { chapter: SIXTH, place: p, size: placed.length }), []);
+    assert.ok(Math.abs(e.m.score - target(SIXTH, p, placed.length)) <= TOLERANCE + 1e-9 && !e.relaxed);
+  });
 });

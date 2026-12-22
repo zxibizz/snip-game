@@ -27,6 +27,7 @@ export const THEMES = [
   { ...DAY, page: '#d8e5ee', ink: '#34506b', title: '#3f6889', rope: '#5c8c7a' },
   { ...EVENING, page: '#26334d' },
   { ...EVENING, page: '#382b4b', thorn: '#b79ade', eye: '#382b4b' },
+  { ...EVENING, page: '#1d3f42', eye: '#1d3f42' },
 ];
 const BURROWS = ['#f2ad52', '#5fc4b8', '#e88bb3'];   // the rim of each pair
 const SNAP = 0.16;   // seconds a caught apple takes to the mouth

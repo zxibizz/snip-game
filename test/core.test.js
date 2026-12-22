@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game, W, H, DT, G, act, replay, movesOf, segDist } from '../public/core.js';
 import { LEVELS, WAYS, HAND, MENU, CHAPTER, NEED, chapterOf } from '../public/levels.js';
+import { LAST_LEAST } from '../public/hand.js';
 import { GEN } from '../public/levels-gen.js';
 import { SOLUTIONS } from '../public/solutions.js';
 import { play, slack, narrowest, window, JITTER, WINDOW } from '../tools/solve.mjs';
@@ -184,7 +185,8 @@ test('the weathercock turns the fall over: the apple falls up, a bubble sinks; i
 });
 
 test('levels: three stars each, everything inside the field, the hedgehog whole on the screen', () => {
-  assert.equal(LEVELS.length, HAND.length * CHAPTER, 'every chapter is full');
+  const five = 5 * CHAPTER, last = LEVELS.length - five;
+  assert.ok(last === 0 || (last >= LAST_LEAST && last <= CHAPTER), `the chapters 1 to 5 are full, the sixth has ${LAST_LEAST} to ${CHAPTER} levels or is not there: ${LEVELS.length} levels`);
   assert.equal(WAYS.length, LEVELS.length);
   LEVELS.forEach((level, i) => {
     const g = new Game(level, { visual: false }), L = g.level, n = `level ${i + 1}`;
@@ -252,9 +254,9 @@ test('built levels: the apple stays on the screen on its way, every move of the 
     assert.ok(Math.hypot(goal.x - g.level.apple.x, goal.y - g.level.apple.y) >= 4, `level ${n}: the hedgehog sits by the apple`);
   });
   assert.ok(built > 0);
-  // the list of the generator: every chapter is full, a hand-made level stands in it at most once
+  // the list of the generator: the chapters 1 to 5 are full, the sixth may be shorter or missing, a hand-made level stands in it at most once
   GEN.forEach((chapter, c) => {
-    assert.ok(chapter.length >= CHAPTER, `chapter ${c + 1} has too few levels`);
+    assert.ok(chapter.length >= (c < 5 ? CHAPTER : LAST_LEAST), `chapter ${c + 1} has too few levels`);
     const hands = chapter.slice(0, CHAPTER).filter((e) => 'hand' in e).map((e) => e.hand);
     assert.equal(new Set(hands).size, hands.length, `chapter ${c + 1}: a hand-made level twice`);
     assert.ok(hands.every((k) => HAND[c][k]), `chapter ${c + 1}: a hand-made level that is not there`);

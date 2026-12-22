@@ -1,4 +1,4 @@
-// How the 120 levels go for a player: the order of the levels against the curve of difficulty (tools/gen.mjs), measured
+// How the levels of the game go for a player: the order of the levels against the curve of difficulty (tools/gen.mjs), measured
 // on model players (tools/measure.mjs). The numbers are in test/measures.json; the test measures the cheap ones again for
 // every level and all of them for a few, so the file cannot be made up or go stale. The rules that need no measuring (nothing
 // lies on anything, the levels are whole) are asked of the levels themselves. Every number of the rules is an export of
@@ -8,12 +8,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { LEVELS, WAYS, HAND, CHAPTER, NEED } from '../public/levels.js';
+import { LAST_LEAST } from '../public/hand.js';
 import { THRESHOLDS, CURVE, TOLERANCE, target, breather, vices, sameOf, SAME_GAP, SAME_MOST, KINDS_MOST, OPENING, DESIGNED_LEAST, startOf, tricks, crowd, misfit, misway, readDesigned } from '../tools/gen.mjs';
+import { GEN } from '../public/levels-gen.js';
 import { measureAll, fingerprint, levels as levelsOf, hash, MEASURES, REMEASURE } from '../tools/measure.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
-const CHAPTERS = HAND.length;
-const FULL = [0, 8, 19, 30, 46, 61, 73, 89, 103, 119];          // the places measured in full again
+const FIVE = 5, CHAPTERS = Math.ceil(LEVELS.length / CHAPTER);   // the chapters with a new thing; all, with the sixth if it is there
+const sizeOf = (c) => Math.min(CHAPTER, LEVELS.length - c * CHAPTER);
+const FULL = [0, 8, 19, 30, 46, 61, 73, 89, 103, 119, LEVELS.length - 1].filter((i, k, all) => all.indexOf(i) === k);   // the places measured in full again
 const CHEAP = ['lazy', 'lazyFull', 'aim', 'aimWin', 'must', 'time', 'wait', 'kinds', 'way'];
 const chapterOf = (i) => Math.floor(i / CHAPTER);
 const handOf = (i) => HAND[chapterOf(i)].indexOf(LEVELS[i]);   // the number in the chapter of a hand-made level, else -1
@@ -40,18 +43,36 @@ function measures() {
 }
 // a level as tools/gen.mjs sees it when it sets the order (for its rules "the same" and "one trick")
 const entry = (i, m) => ({ level: LEVELS[i], m, kinds: handOf(i) >= 0 ? m.kinds : [startOf(LEVELS[i])] });
-const places = (c) => Array.from({ length: CHAPTER }, (_, p) => c * CHAPTER + p);
+const places = (c) => Array.from({ length: sizeOf(c) }, (_, p) => c * CHAPTER + p);
+// (none if the sixth chapter is not there)
 // the new thing of the chapter is needed to win it: in enough of the wins of the model players
 const own = (m) => m.own !== null && m.own >= THRESHOLDS.own;
 const designed = readDesigned();
 const isDesigned = new Set(designed.map((d) => JSON.stringify(d.level)));
 
-test('the game: five chapters of 24 levels, a chapter opens with 40, 85, 130, 175 stars', () => {
+test('the game: five chapters of 24 levels and a sixth of 8 to 24, if it is there; they open with 40, 85, 130, 175, 220 stars', () => {
   assert.equal(CHAPTER, 24);
-  assert.equal(CHAPTERS, 5);
-  assert.equal(LEVELS.length, 5 * 24);
+  assert.equal(LAST_LEAST, 8);
+  const last = LEVELS.length - FIVE * CHAPTER;
+  assert.ok(last === 0 || (last >= LAST_LEAST && last <= CHAPTER), `${LEVELS.length} levels`);
   assert.equal(WAYS.length, LEVELS.length);
-  assert.deepEqual(NEED, [0, 40, 85, 130, 175]);
+  assert.deepEqual(NEED, [0, 40, 85, 130, 175, 220]);
+});
+
+test('the game: a save of 0.4.0 (120 levels) keeps its stars at its levels, the sixth chapter opens with 220 of them', () => {
+  // the stars are kept by a level's number: chapter c, place p was c * 24 + p there, and has to be so here
+  const at = [];
+  GEN.forEach((chapter, c) => chapter.forEach((_, p) => at.push([c, p])));
+  assert.equal(at.length, LEVELS.length, 'no level of the list is left out');
+  for (let i = 0; i < 120; i++) assert.deepEqual(at[i], [Math.floor(i / 24), i % 24], `level ${i + 1}`);
+  assert.deepEqual(NEED.slice(0, FIVE), [0, 40, 85, 130, 175], 'what was open stays open');
+  const open = (stars) => NEED.filter((n) => stars.reduce((a, b) => a + Math.max(0, b), 0) >= n).length;
+  const save = Array.from({ length: 120 }, (_, i) => (i < 100 ? 2 : -1));
+  assert.equal(open(save), FIVE);
+  save[100] = save[101] = 3; for (let i = 102; i < 109; i++) save[i] = 2;
+  assert.equal(open(save), 6, '220 stars');
+  save[108] = 1;
+  assert.equal(open(save), FIVE, '219 stars');
 });
 
 test('levels: nothing lies on anything at the start', () => {
@@ -68,8 +89,9 @@ test('levels: every level is whole — three stars, everything in the field; a b
   none(bad, 'broken levels (misfit, misway in tools/gen.mjs)');
 });
 
-test('levels: the levels of the designers have their share of every chapter', () => {
-  for (let c = 0; c < CHAPTERS; c++) {
+test('levels: the levels of the designers have their share of every chapter, the sixth is all of them', () => {
+  for (const i of places(FIVE)) assert.ok(isDesigned.has(JSON.stringify(LEVELS[i])), `level ${i + 1} is not in tools/designed.json`);
+  for (let c = 0; c < FIVE; c++) {
     const n = places(c).filter((i) => isDesigned.has(JSON.stringify(LEVELS[i]))).length;
     const least = Math.min(DESIGNED_LEAST, designed.filter((d) => d.c === c && !crowd(d.level).length).length);
     assert.ok(n >= least, `chapter ${c + 1}: ${n} levels of tools/designed.json, at least ${least} wanted`);
@@ -84,7 +106,7 @@ test('measures: no level has a vice (a number over its threshold), but those the
   const ms = measures(), bad = [];
   ms.forEach((m, i) => {
     const known = (intro(i) && KNOWN[LEVELS[i].hint]) || [];
-    const v = vices(m, { chapter: chapterOf(i), place: i % CHAPTER, intro: intro(i) }).filter((x) => !known.includes(x));
+    const v = vices(m, { chapter: chapterOf(i), place: i % CHAPTER, intro: intro(i), size: sizeOf(chapterOf(i)) }).filter((x) => !known.includes(x));
     if (v.length) bad.push(`${say(i, m)}: ${v.join(', ')}`);
   });
   none(bad, 'levels with vices (the thresholds are THRESHOLDS in tools/gen.mjs)');
@@ -94,7 +116,7 @@ test('measures: every level is as hard (`score`) as its place on the curve, with
   const ms = measures(), bad = [];
   ms.forEach((m, i) => {
     if (intro(i)) return;   // the levels that bring something in stand first, whatever their number
-    const want = target(chapterOf(i), i % CHAPTER);
+    const want = target(chapterOf(i), i % CHAPTER, sizeOf(chapterOf(i)));
     if (!(Math.abs(m.score - want) <= TOLERANCE + 1e-9)) bad.push(`${say(i, m)}: wanted ${want.toFixed(2)} ± ${TOLERANCE}`);
   });
   none(bad, 'levels off the curve (CURVE, TOLERANCE in tools/gen.mjs)');
@@ -104,9 +126,9 @@ test('measures: inside a chapter, between the breathers, a level is not easier t
   const ms = measures(), bad = [];
   for (let c = 0; c < CHAPTERS; c++) {
     let before = null;
-    for (let p = 0; p < CHAPTER; p++) {
+    for (let p = 0; p < sizeOf(c); p++) {
       const i = c * CHAPTER + p;
-      if (intro(i) || breather(c, p)) continue;
+      if (intro(i) || breather(c, p, sizeOf(c))) continue;
       if (before !== null && ms[i].score < ms[before].score - TOLERANCE - 1e-9) bad.push(`${say(i, ms[i])} is easier than level ${before + 1} (score ${ms[before].score})`);
       before = i;
     }
@@ -118,8 +140,8 @@ test('measures: a breather is easier than the levels on both sides of it', () =>
   const ms = measures(), bad = [];
   let n = 0;
   for (let c = 0; c < CHAPTERS; c++) {
-    for (let p = 1; p < CHAPTER - 1; p++) {
-      if (!breather(c, p)) continue;
+    for (let p = 1; p < sizeOf(c) - 1; p++) {
+      if (!breather(c, p, sizeOf(c))) continue;
       const i = c * CHAPTER + p;
       n++;
       if (!(ms[i].score < ms[i - 1].score && ms[i].score < ms[i + 1].score)) bad.push(`${say(i, ms[i])} is not easier than both ${ms[i - 1].score} and ${ms[i + 1].score}`);
@@ -141,7 +163,7 @@ test('measures: a chapter starts easier than the one before ends and harder than
 
 test('measures: the chapter\'s new thing is needed in enough of the levels of chapters 2 to 5', () => {
   const ms = measures();
-  for (let c = 1; c < CHAPTERS; c++) {
+  for (let c = 1; c < FIVE; c++) {
     const n = places(c).filter((i) => own(ms[i])).length;
     assert.ok(n >= THRESHOLDS.ownLevels, `chapter ${c + 1}: its new thing works in the wins of only ${n} levels, ${THRESHOLDS.ownLevels} wanted`);
   }
@@ -149,7 +171,7 @@ test('measures: the chapter\'s new thing is needed in enough of the levels of ch
 
 test('measures: a chapter opens with its new thing', () => {
   const ms = measures();
-  for (let c = 1; c < CHAPTERS; c++) {
+  for (let c = 1; c < FIVE; c++) {
     const open = places(c).slice(OPENING.from, OPENING.from + OPENING.length), n = open.filter((i) => own(ms[i])).length;
     assert.ok(n >= OPENING.own, `chapter ${c + 1}: its new thing is needed in ${n} of the levels ${open[0] + 1} to ${open.at(-1) + 1}, ${OPENING.own} wanted`);
   }
@@ -157,7 +179,7 @@ test('measures: a chapter opens with its new thing', () => {
 
 // The first chapter is out of these two rules: it has few different levels of one or two moves, and tools/gen.mjs
 // loosens "the same" there rather than leave a place empty.
-test('measures: the same level is not set again soon — chapters 2 to 5, the same start and the same moves', () => {
+test('measures: the same level is not set again soon — from chapter 2 on, the same start and the same moves', () => {
   const ms = measures(), bad = [];
   for (let c = 1; c < CHAPTERS; c++) {
     const es = places(c).map((i) => ({ i, p: i % CHAPTER, intro: intro(i), key: sameOf(entry(i, ms[i])) }));
@@ -171,7 +193,7 @@ test('measures: the same level is not set again soon — chapters 2 to 5, the sa
   none(bad, 'levels set again too soon (SAME_GAP, SAME_MOST in tools/gen.mjs)');
 });
 
-test('measures: the same moves are not asked too many times in a chapter — chapters 2 to 5', () => {
+test('measures: the same moves are not asked too many times in a chapter — from chapter 2 on', () => {
   const ms = measures(), bad = [];
   for (let c = 1; c < CHAPTERS; c++) {
     const n = new Map();
