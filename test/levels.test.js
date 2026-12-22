@@ -9,9 +9,9 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { LEVELS, WAYS, HAND, CHAPTER, NEED } from '../public/levels.js';
 import { LAST_LEAST } from '../public/hand.js';
-import { THRESHOLDS, CURVE, TOLERANCE, target, breather, vices, sameOf, SAME_GAP, SAME_MOST, KINDS_MOST, OPENING, DESIGNED_LEAST, startOf, tricks, crowd, misfit, misway, readDesigned, lookOf, LOOK_LEAST, pointless } from '../tools/gen.mjs';
+import { THRESHOLDS, CURVE, TOLERANCE, target, breather, vices, sameOf, SAME_GAP, SAME_MOST, KINDS_MOST, OPENING, DESIGNED_LEAST, startOf, tricks, crowd, misfit, misway, readDesigned, lookOf, LOOK_LEAST, shiftOf, SHIFT_LEAST, pointless, misstart, START } from '../tools/gen.mjs';
 import { GEN } from '../public/levels-gen.js';
-import { measureAll, fingerprint, levels as levelsOf, hash, MEASURES, REMEASURE } from '../tools/measure.mjs';
+import { measureAll, cheap, fingerprint, levels as levelsOf, hash, MEASURES, REMEASURE } from '../tools/measure.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 const FIVE = 5, CHAPTERS = Math.ceil(LEVELS.length / CHAPTER);   // the chapters with a new thing; all, with the sixth if it is there
@@ -49,6 +49,13 @@ const places = (c) => Array.from({ length: sizeOf(c) }, (_, p) => c * CHAPTER + 
 const own = (m) => m.own !== null && m.own >= THRESHOLDS.own;
 const designed = readDesigned();
 const isDesigned = new Set(designed.map((d) => JSON.stringify(d.level)));
+const cardOf = LEVELS.map((l) => designed.find((d) => JSON.stringify(d.level) === JSON.stringify(l)));   // its line in tools/designed.json
+const winOf = (i) => (cardOf[i] && cardOf[i].win) || null;   // the plain win of a level with two ideas
+const pinned = (i) => chapterOf(i) === 0 && !!(cardOf[i] && cardOf[i].first);   // set by hand at the start of the game
+// the first levels, by hand: a different one after another, easy to win (place 13 is the generator's)
+const START_ORDER = { 1: 'onechain', 2: 'overwall', 3: 'tether', 4: 'pendbud', 5: 'yoyo', 6: 'relay12', 7: 'pastpeg', 8: 'cup3', 9: 'threevines', 10: 'monkey', 11: 'slackpull', 12: 'roof', 14: 'tworoads' };
+// Twins (one is the other moved) that were there before the rule: the next work on the chapters 2 to 6 is to empty this list.
+const TWINS = ['38 48', '62 68', '82 86', '87 89'];
 
 test('the game: five chapters of 24 levels and a sixth of 8 to 24, if it is there; they open with 40, 85, 130, 175, 220 stars', () => {
   assert.equal(CHAPTER, 24);
@@ -85,8 +92,35 @@ test('levels: no two levels of the game look alike', () => {
   none(bad, 'levels that look alike, as they are or in a mirror (lookOf, LOOK_LEAST in tools/gen.mjs)');
 });
 
+test('levels: no level is another one moved over the field', () => {
+  const twins = [];
+  LEVELS.forEach((a, i) => LEVELS.slice(i + 1).forEach((b, k) => { if (shiftOf(a, b, SHIFT_LEAST) < SHIFT_LEAST) twins.push(`${i + 1} ${i + k + 2}`); }));
+  none(twins.filter((t) => !TWINS.includes(t)), 'twins (shiftOf, SHIFT_LEAST in tools/gen.mjs)');
+  assert.deepEqual(TWINS.filter((t) => !twins.includes(t)), [], 'no twins any more: take them off the list TWINS');
+});
+
+test('start: the first levels stand in the order they were given, with the hints of the swipe and of the pop', () => {
+  const order = Object.fromEntries(designed.filter((d) => d.first).map((d) => [d.first, d.name]));
+  assert.deepEqual(order, START_ORDER);
+  for (const d of designed.filter((x) => x.first)) assert.deepEqual(LEVELS[d.first - 1], d.level, `place ${d.first}: ${d.name}`);
+  assert.deepEqual(LEVELS.slice(0, CHAPTER).flatMap((l, i) => (l.hint ? [[i + 1, l.hint]] : [])), [[1, 'swipe'], [3, 'pop']]);
+});
+
+test('start: the first ten levels are easy to win, and three stars are another idea', () => {
+  const bad = [];
+  for (let i = 0; i < START.places; i++) for (const x of misstart(LEVELS[i], WAYS[i], winOf(i), i)) bad.push(`level ${i + 1}: ${x}`);
+  none(bad, 'first levels that break START (misstart in tools/gen.mjs)');
+  assert.ok(LEVELS.slice(0, START.places).filter((_, i) => winOf(i)).length >= 7, 'levels with two ideas');
+});
+
+test('start: two levels of the first chapter in a row are not won in the same plain way', () => {
+  const how = places(0).map((i) => cheap(LEVELS[i], winOf(i) || WAYS[i]).kinds), bad = [];
+  how.forEach((k, i) => { if (i && k === how[i - 1]) bad.push(`levels ${i} and ${i + 1}: ${k}`); });
+  none(bad, 'the same plain win twice in a row');
+});
+
 test('levels: nothing is there for nothing — every vine, bubble, bud, mushroom and burrow changes something', () => {
-  const bad = LEVELS.flatMap((l, i) => pointless(l, WAYS[i]).map((x) => `level ${i + 1}: ${x}`));
+  const bad = LEVELS.flatMap((l, i) => pointless(l, WAYS[i], winOf(i)).map((x) => `level ${i + 1}: ${x}`));
   none(bad, 'things a level is the same without (pointless in tools/gen.mjs)');
 });
 
@@ -117,7 +151,7 @@ test('measures: no level has a vice (a number over its threshold), but those the
   const ms = measures(), bad = [];
   ms.forEach((m, i) => {
     const known = (intro(i) && KNOWN[LEVELS[i].hint]) || [];
-    const v = vices(m, { chapter: chapterOf(i), place: i % CHAPTER, intro: intro(i), size: sizeOf(chapterOf(i)) }).filter((x) => !known.includes(x));
+    const v = vices(m, { chapter: chapterOf(i), place: i % CHAPTER, intro: intro(i), pinned: pinned(i), size: sizeOf(chapterOf(i)) }).filter((x) => !known.includes(x));
     if (v.length) bad.push(`${say(i, m)}: ${v.join(', ')}`);
   });
   none(bad, 'levels with vices (the thresholds are THRESHOLDS in tools/gen.mjs)');
@@ -126,7 +160,7 @@ test('measures: no level has a vice (a number over its threshold), but those the
 test('measures: every level is as hard (`score`) as its place on the curve, within the tolerance', () => {
   const ms = measures(), bad = [];
   ms.forEach((m, i) => {
-    if (intro(i)) return;   // the levels that bring something in stand first, whatever their number
+    if (intro(i) || pinned(i)) return;   // the levels that bring something in, and the first ones, stand where they are put
     const want = target(chapterOf(i), i % CHAPTER, sizeOf(chapterOf(i)));
     if (!(Math.abs(m.score - want) <= TOLERANCE + 1e-9)) bad.push(`${say(i, m)}: wanted ${want.toFixed(2)} ± ${TOLERANCE}`);
   });
@@ -139,7 +173,7 @@ test('measures: inside a chapter, between the breathers, a level is not easier t
     let before = null;
     for (let p = 0; p < sizeOf(c); p++) {
       const i = c * CHAPTER + p;
-      if (intro(i) || breather(c, p, sizeOf(c))) continue;
+      if (intro(i) || pinned(i) || breather(c, p, sizeOf(c))) continue;
       if (before !== null && ms[i].score < ms[before].score - TOLERANCE - 1e-9) bad.push(`${say(i, ms[i])} is easier than level ${before + 1} (score ${ms[before].score})`);
       before = i;
     }
@@ -154,6 +188,7 @@ test('measures: a breather is easier than the levels on both sides of it', () =>
     for (let p = 1; p < sizeOf(c) - 1; p++) {
       if (!breather(c, p, sizeOf(c))) continue;
       const i = c * CHAPTER + p;
+      if (pinned(i)) continue;
       n++;
       if (!(ms[i].score < ms[i - 1].score && ms[i].score < ms[i + 1].score)) bad.push(`${say(i, ms[i])} is not easier than both ${ms[i - 1].score} and ${ms[i + 1].score}`);
     }
@@ -224,9 +259,9 @@ test('measures: two levels in a row do not play the same trick', () => {
 });
 
 test('levels: a thing comes first in the level that brings it in', () => {
-  // the thing, the level that introduces it (hand-made, first of its chapter or with its hint)
+  // the thing, the level that introduces it (hand-made, first of its chapter or with its hint; the bubble: the third level)
   const intros = {
-    bubbles: HAND[0].find((l) => l.hint === 'pop'), blowers: HAND[1].find((l) => l.hint === 'puff'),
+    bubbles: LEVELS[2], blowers: HAND[1].find((l) => l.hint === 'puff'),
     shrooms: HAND[2][0], burrows: HAND[3][0], flip: HAND[4].find((l) => l.hint === 'flip'),
   };
   for (const [thing, level] of Object.entries(intros)) {

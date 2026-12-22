@@ -2,7 +2,7 @@
 // out here as they were in version 0.4.0, so the test does not change with the game.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CURVE, FIRST, LEAST_DEPTH, THRESHOLDS, CHAPTERS, vices, needDepth, target, breather, arrangeLast, lastNumbers, SIXTH, TOLERANCE } from '../tools/gen.mjs';
+import { CURVE, FIRST, LEAST_DEPTH, THRESHOLDS, CHAPTERS, vices, needDepth, target, breather, arrangeLast, lastNumbers, SIXTH, TOLERANCE, lookOf, shiftOf, tooAlike, LOOK_LEAST, SHIFT_LEAST, pointless, misstart, easyOf } from '../tools/gen.mjs';
 import { measure, scoreOf } from '../tools/measure.mjs';
 import { CHAPTER, LAST_LEAST } from '../public/hand.js';
 
@@ -138,4 +138,45 @@ test('rules: the sixth chapter is as long as there are levels for it, or is not 
     assert.deepEqual(vices(e.m, { chapter: SIXTH, place: p, size: placed.length }), []);
     assert.ok(Math.abs(e.m.score - target(SIXTH, p, placed.length)) <= TOLERANCE + 1e-9 && !e.relaxed);
   });
+});
+
+// a level with two ideas: one cut wins with two stars, three stars take the bubble's pop
+const CUP = { level: {"apple":[1.3,6.4],"goal":[5.7,6],"ropes":[[1.3,4.1]],"buds":[[4.4,9.6,3.4]],"bubbles":[[1.7,12],[5.2,12.5]],"stars":[[1.3,8.5],[2.9,12.6],[6.9,7.3]]}, way: [[1.42,'r0'],[2.19,'pop']], win: [[0.56,'r0']] };
+
+test('rules: twins — a level moved over the field, or moved and mirrored, is the same level', () => {
+  const T = TWO.level, to = (l, f) => Object.fromEntries(Object.entries(l).map(([k, v]) => [k, typeof v[0] === 'number' ? f(v) : v.map(f)]));
+  const moved = to(T, ([x, y, ...z]) => [x + 1.5, y - 1.5, ...z]), turned = to(moved, ([x, y, ...z]) => [10 - x, y, ...z]);
+  for (const l of [moved, turned]) {
+    assert.ok(lookOf(T, l) >= LOOK_LEAST, 'the eye of lookOf does not see it');
+    assert.ok(shiftOf(T, l) < SHIFT_LEAST && shiftOf(l, T) < SHIFT_LEAST && tooAlike(T, l));
+  }
+  assert.ok(!tooAlike(T, LAST.level) && shiftOf(T, LAST.level, SHIFT_LEAST) === SHIFT_LEAST);
+});
+
+test('rules: nothing for nothing — a thing may be there for the way or for the plain win', () => {
+  assert.deepEqual(pointless(CUP.level, CUP.way), ['bubble 1 (never needed)']);
+  assert.deepEqual(pointless(CUP.level, CUP.way, CUP.win), []);
+  const more = { ...CUP.level, buds: [...CUP.level.buds, [9, 15.5, 1.5]] };
+  assert.deepEqual(pointless(more, CUP.way, CUP.win), ['bud 2 (never needed)']);
+});
+
+test('rules: the first levels — the plain win is short, roomy and not all of the stars, a child wins often enough', () => {
+  const { level, way, win } = CUP;
+  assert.deepEqual(misstart(level, way, win, 7), []);
+  assert.deepEqual(misstart(level, way, win, 0), [`hard to win: ${easyOf(level).easy}`, 'the plain win brings 2 stars']);
+  assert.deepEqual(misstart(level, way, way, 7), ['the plain win brings 3 stars']);
+  assert.deepEqual(misstart(level, way, [...win, [5, 'pop'], [6, 'b0']], 7), ['the plain win has 3 moves']);
+  assert.deepEqual(misstart(level, way, null, 7), [], 'a level with one idea');
+  assert.ok(misstart(LAST.level, LAST.way, null, 1).some((x) => x.startsWith('hard to win')));
+  const wall = { apple: [2.4, 6.4], goal: [7.3, 13.6], ropes: [[4.6, 4.6]], thorns: [[5.2, 11.8, 90, 1.8]], stars: [[4.7, 7.4], [6.9, 7.7], [7.2, 11]] }, over = [[1.15, 'r0']];
+  const bad = misstart(wall, over, over, 7);
+  for (const x of ['the plain win is tight', 'the way is tight', 'hard to win']) assert.ok(bad.some((b) => b.startsWith(x)), `${x}: ${bad.join('; ')}`);
+  assert.deepEqual(easyOf(level), easyOf(level), 'the seed is fixed');
+});
+
+test('rules: a level set by hand at the start is free of the depth, of luck and lazy, of nothing else', () => {
+  const m = { ...good, depth: 1, deepest: 1, luck: 1, lazy: true, least: 1 }, pin = (x) => vices(x, { chapter: 0, place: 11, pinned: true });
+  assert.deepEqual(at(m, 1, 12), ['luck', 'lazy', 'shallow']);
+  assert.deepEqual(pin(m), []);
+  assert.deepEqual(pin({ ...m, aim: 0.5, wait: 4, neverFull: 0.6 }), ['aim', 'wait', 'neverFull']);
 });

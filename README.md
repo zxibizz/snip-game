@@ -16,7 +16,8 @@ Five chapters of 24 levels, each bringing something new, and a sixth where all o
 - the late evening, deep green (121–144): nothing new, the things of all the chapters together. It has as many levels as
   there are good ones, 8 to 24; now it is full.
 
-A chapter starts with the hand-made levels that show its new thing where it cannot go wrong; most of the rest were
+The chapters 2 to 5 start with the hand-made levels that show the new thing where it cannot go wrong, the first one with
+levels of its own (see The start); most of the rest were
 thought up by AI, a few are built by `tools/gen.mjs`, and the whole chapter goes from easy to hard on a curve of
 difficulty with a breather now and then (see Levels). Levels open one after another inside a chapter; a chapter opens for the
 stars collected so far (40, 85, 130, 175, 220) and stays open once something in it is done. A lost apple starts the level
@@ -108,7 +109,7 @@ introductions are free of them, the breathers of the last two. Levels of four mo
 (`THRESHOLDS.roomy`); their giving up measures there how long the plan is, not how tedious the level is.
 
 **The order.** `score` follows a curve, `CURVE` in `tools/gen.mjs`: a value at the first and the last place of every
-chapter, a straight line between (the first chapter's first eight places are easier still). A level may be `TOLERANCE` off its
+chapter, a straight line between (the first chapter's levels set by hand are out of it, see The start). A level may be `TOLERANCE` off its
 place. Every `REST_EVERY`-th place is a breather, lower than the line. A chapter starts easier than the one before ends,
 but harder than that one began. The hand-made levels with a hint, and the first one of every chapter, come first (they
 bring a thing in; nothing of it is seen before). A chapter's new thing works in the wins of at least `ownLevels` of its
@@ -122,8 +123,20 @@ mirrored; in the whole game no pair is nearer than `LOOK_LEAST`. The chapters ar
 already placed is left out for another; this rule is never loosened. If a place is left with a loosened rule, the end of the
 chapter is filled again by trying the candidates in turn (`refill()`). **Nothing is there for nothing** either: a level is not
 taken when it is the same without one of its vines, bubbles, buds, mushrooms or burrows (`pointless()`): the apple hangs as it did and the
-rest of the way still brings three stars. Only a blower may be there to mislead. The first eight places are eight different ideas of one
-move each: the introduction and the levels with `first` (the place, from 1) in `tools/designed.json`.
+rest of the way still brings three stars. Only a blower may be there to mislead. Where a level
+has a plain win of its own (`win`, below), a thing has to be needed by one of the two, the way or the win. The same picture
+moved over the field is not a new level either: `shiftOf()` puts one level on the other in the best way, and under
+`SHIFT_LEAST` they are twins (four pairs of the chapters 2 to 6 are older than the rule: `TWINS` in the test).
+
+**The start.** The first five levels decide whether a player comes back, and the player is a child of five or a grown-up. So
+winning is easy there, and all three stars are another idea on the same level: the child gets the apple to the hedgehog, the
+grown-up sees a star that this did not bring. Such a level of `tools/designed.json` has `win`, the plain win, besides `way`. The
+levels with `first` (the place, from 1) stand where that says, places 1 to 12 and 14; between those with two ideas are some
+with one, so that no two in a row are won in the same plain way or play the same trick. They are not on the curve and are
+free of the depth, `luck` and `lazy` (`pinned` in `vices()`), of nothing else. The first ten hold `START` (`misstart()`): a win of
+two moves at most, each with half a second of room and less than three stars (the first level: all three), 0.35 s for the
+moves of the way, and `easyOf()` — the share of 200 games of a child, one to three moves at random from a fixed seed, that win
+— of 0.9 at place 1, 0.6 at places 2 to 4, 0.35 up to 10. The hands that show the swipe and the pop are on the levels 1 and 3.
 
 **The sixth chapter** has no new thing, so no `bypass`; its own vice is `mixed`: things of at least two of the chapters 2 to
 5 (blower, mushroom, burrow, weathercock) have to work on a level's way, in a breather too. It chooses last, from its own
@@ -144,6 +157,7 @@ fit — after a change of that code, of a level or of the order — the test fai
 node tools/solve.mjs                  # the ways of the hand-made levels (public/solutions.js)
 node tools/gen.mjs                    # builds what is missing in the pool, orders the chapters, writes levels-gen.js
 node tools/gen.mjs --select           # only orders them again from the pool (under a minute); --dry: writes nothing
+node tools/gen.mjs 1 --keep --select  # only chapter 1 set again, the others stay letter for letter
 node tools/gen.mjs --add new.json 3   # takes designed levels into chapter 3 (see below)
 node tools/gen.mjs --rekey OLD        # takes over the numbers of the pool after a change of the code (see below)
 node tools/measure.mjs --write        # test/measures.json, about 3 minutes on 3 processes (JOBS=3 by default)

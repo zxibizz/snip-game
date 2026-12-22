@@ -1,2 +1,3 @@
 Plan, status and decisions of the project live in `memory/projects/snip-game/` of the `my-homelab-docs` repo (skill `project-state`).
 Do not wait for Flux: get the k8s access together with the GitHub one before the tag, and when the image is built reconcile by the skill `flux-changes` (section on releasing an app).
+The start of the game (places 1 to 12 and 14 of chapter 1) is set by hand: `first` in `tools/designed.json`, an easy win (`win`) and three stars by another idea (`way`), rules `START` and `misstart()` in `tools/gen.mjs`, why — README, The start. After a change there: `node tools/gen.mjs 1 --keep --select`, which leaves the other chapters as they are, then `node tools/measure.mjs --write`.

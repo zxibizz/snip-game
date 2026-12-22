@@ -36,11 +36,12 @@ GAME = pathlib.Path(__file__).resolve().parents[1]
 OUT = shots(GAME)
 AT = '''([x, y]) => { const L = __snip.L; return [L.bx + x * L.u, L.by + y * L.u]; }'''   # the screen point of a place in the field
 APPLE = '[__snip.game.apple.x, __snip.game.apple.y]'
-# the levels the finger checks are played on: the first of the first chapter with two vines, the ones that teach the
+# the levels the finger checks are played on: the first with two tight vines and
+# nothing to catch the apple, the ones that teach the
 # bubble, the blower and the weathercock, the first with a burrow
 FIND = '''() => import('./levels.js').then(({ LEVELS }) => {
   const at = (f) => { const i = LEVELS.findIndex(f); return i < 0 ? null : { i, level: LEVELS[i] }; };
-  return { two: at((l) => l.ropes.length === 2), pop: at((l) => l.hint === 'pop'), puff: at((l) => l.hint === 'puff'),
+  return { two: at((l) => l.ropes.length === 2 && l.ropes.every((r) => r.length === 2) && !l.buds && !l.bubbles), pop: at((l) => l.hint === 'pop'), puff: at((l) => l.hint === 'puff'),
     flip: at((l) => l.hint === 'flip'), burrow: at((l) => l.burrows && l.burrows.length) };
 })'''
 # the middle of a vine as it hangs now, and the direction across it
@@ -68,12 +69,13 @@ def main():
         c.ok(page.evaluate('__snip.index') == 0 and page.evaluate('__snip.game.ropes.length') == 1, 'play: level 1, the apple on its vine')
 
         # a click on the vine is not a swipe
-        x, y = at(5, 4)
+        mx, my, nx, ny = page.evaluate(MID, 0)
+        x, y = at(mx, my)
         page.mouse.click(x, y)
         page.wait_for_timeout(100)
         c.ok(page.evaluate('__snip.game.ropes.length') == 1, 'a tap on a vine does not cut it')
-        x0, y0 = at(3.5, 4.3)
-        x1, y1 = at(6.5, 3.7)
+        x0, y0 = at(mx - nx * 1.5, my - ny * 1.5)
+        x1, y1 = at(mx + nx * 1.5, my + ny * 1.5)
         page.mouse.move(x0, y0)
         page.mouse.down()
         page.mouse.move(x1, y1, steps=6)
