@@ -24,7 +24,7 @@ const none = (bad, what) => assert.ok(!bad.length, `${what}: ${bad.length}\n  ${
 // lesson of the bubble is long on the way up (3.05 s with nothing happening against 3), and tools/gen.mjs puts it anyway
 const KNOWN = { pop: ['wait'] };
 const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
-const say = (i, m) => `level ${i + 1} (chapter ${chapterOf(i) + 1}, place ${(i % CHAPTER) + 1}, hard ${m && m.hard})`;
+const say = (i, m) => `level ${i + 1} (chapter ${chapterOf(i) + 1}, place ${(i % CHAPTER) + 1}, score ${m && m.score})`;
 
 const list = await levelsOf(ROOT);
 const file = ROOT + '/' + MEASURES;
@@ -90,12 +90,12 @@ test('measures: no level has a vice (a number over its threshold), but those the
   none(bad, 'levels with vices (the thresholds are THRESHOLDS in tools/gen.mjs)');
 });
 
-test('measures: every level is as hard as its place on the curve, within the tolerance', () => {
+test('measures: every level is as hard (`score`) as its place on the curve, within the tolerance', () => {
   const ms = measures(), bad = [];
   ms.forEach((m, i) => {
     if (intro(i)) return;   // the levels that bring something in stand first, whatever their number
     const want = target(chapterOf(i), i % CHAPTER);
-    if (!(Math.abs(m.hard - want) <= TOLERANCE + 1e-9)) bad.push(`${say(i, m)}: wanted ${want.toFixed(2)} ± ${TOLERANCE}`);
+    if (!(Math.abs(m.score - want) <= TOLERANCE + 1e-9)) bad.push(`${say(i, m)}: wanted ${want.toFixed(2)} ± ${TOLERANCE}`);
   });
   none(bad, 'levels off the curve (CURVE, TOLERANCE in tools/gen.mjs)');
 });
@@ -107,7 +107,7 @@ test('measures: inside a chapter, between the breathers, a level is not easier t
     for (let p = 0; p < CHAPTER; p++) {
       const i = c * CHAPTER + p;
       if (intro(i) || breather(c, p)) continue;
-      if (before !== null && ms[i].hard < ms[before].hard - TOLERANCE - 1e-9) bad.push(`${say(i, ms[i])} is easier than level ${before + 1} (hard ${ms[before].hard})`);
+      if (before !== null && ms[i].score < ms[before].score - TOLERANCE - 1e-9) bad.push(`${say(i, ms[i])} is easier than level ${before + 1} (score ${ms[before].score})`);
       before = i;
     }
   }
@@ -122,7 +122,7 @@ test('measures: a breather is easier than the levels on both sides of it', () =>
       if (!breather(c, p)) continue;
       const i = c * CHAPTER + p;
       n++;
-      if (!(ms[i].hard < ms[i - 1].hard && ms[i].hard < ms[i + 1].hard)) bad.push(`${say(i, ms[i])} is not easier than both ${ms[i - 1].hard} and ${ms[i + 1].hard}`);
+      if (!(ms[i].score < ms[i - 1].score && ms[i].score < ms[i + 1].score)) bad.push(`${say(i, ms[i])} is not easier than both ${ms[i - 1].score} and ${ms[i + 1].score}`);
     }
   }
   assert.ok(n >= CHAPTERS, 'there are breathers');
@@ -131,7 +131,7 @@ test('measures: a breather is easier than the levels on both sides of it', () =>
 
 test('measures: a chapter starts easier than the one before ends and harder than it started', () => {
   // the first and the last six levels on the curve: the introductions stand where they must, whatever their number
-  const ms = measures(), curve = (c) => places(c).filter((i) => !intro(i)).map((i) => ms[i].hard), first = (c) => mean(curve(c).slice(0, 6)), last = (c) => mean(curve(c).slice(-6));
+  const ms = measures(), curve = (c) => places(c).filter((i) => !intro(i)).map((i) => ms[i].score), first = (c) => mean(curve(c).slice(0, 6)), last = (c) => mean(curve(c).slice(-6));
   for (let c = 1; c < CHAPTERS; c++) {
     assert.ok(CURVE[c][0] < CURVE[c - 1][1] && CURVE[c][0] > CURVE[c - 1][0], `the curve of chapter ${c + 1}`);
     assert.ok(first(c) < last(c - 1), `chapter ${c + 1} starts (${first(c).toFixed(2)}) no easier than chapter ${c} ends (${last(c - 1).toFixed(2)})`);

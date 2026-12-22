@@ -33,7 +33,9 @@
 //   only the least it can be; `bypass`: the moves of a win with room without the chapter's new thing (as many as BYPASS
 //   are looked for), 0: there is none, null: the garden, or the search came to its limit (`bypassAll` is false then);
 //   `bypassWay`: that win; `plain`, `plainFull`: the shares of wins and of wins with all stars of a player who touches
-//   every thing once at most, and when the apple is at the right place for it.
+//   every thing once at most, and when the apple is at the right place for it;
+// - `score` (scoreOf; with `deep` only): how hard the level is for a person, what the order of the levels goes by: `hard`, how
+//   little the plain player wins, and the moves past the first, together.
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
@@ -304,6 +306,11 @@ export function cheap(level, way, ctx = context(level), seed = hash(level)) {
   return res;
 }
 
+// How hard a level is for a person, out of its numbers: the learners' `hard`, how far the plan is from plain sight (0 when the
+// plain player always wins, 5.6 at most: under 2% it no longer tells levels apart) and every move past the first.
+export const SCORE = { hard: 0.5, plain: 0.25, move: 0.5, least: 0.02, win: 0.6, full: 0.4 };
+export const scoreOf = (m) => round(SCORE.hard * m.hard - SCORE.plain * Math.log2(Math.max(SCORE.least, SCORE.win * m.plain + SCORE.full * m.plainFull)) + SCORE.move * (m.depth - 1));
+
 // The numbers of how deep a level is.
 export function deep(level, way, { own = null, seed = hash(level), ctx = context(level) } = {}) {
   const one = own ? OWN[own] : null, res = {};
@@ -360,7 +367,7 @@ export function measure(level, way, { own = null, clicks = CLICKS, players = PLA
   res.short = top ? [top[0] ? top[0].split(' ') : [], round(top[1] / players)] : null;
 
   res.room = has ? narrowest(level, way) : null;
-  if (far) Object.assign(res, deep(level, way, { own, seed, ctx }));
+  if (far) { Object.assign(res, deep(level, way, { own, seed, ctx })); res.score = scoreOf(res); }
   return res;
 }
 
@@ -399,13 +406,13 @@ const pc = (v) => (v === null ? '-' : Math.round(v * 100) + '%');
 function line(r) {
   const t = (x) => (x ? `${x.med}/${x.p80}` : '-');
   return [cell(r.n, 3), cell(r.chapter, 2), r.source === 'hand' ? 'h' : 'b', cell(pc(r.luck), 5), cell(pc(r.luckFull), 5), r.lazy ? (r.lazyFull ? ' F' : ' w') : ' -',
-    cell(t(r.tries), 7), cell(r.triesG, 5), cell(pc(r.never), 5), cell(t(r.triesFull), 7), cell(r.triesFullG, 5), cell(pc(r.neverFull), 5), cell(r.hard, 5),
+    cell(t(r.tries), 7), cell(r.triesG, 5), cell(pc(r.never), 5), cell(t(r.triesFull), 7), cell(r.triesFullG, 5), cell(pc(r.neverFull), 5), cell(r.hard, 5), cell(r.score, 5),
     cell(r.depth === r.deepest ? r.depth : r.depth + '+', 5), cell(r.bypassAll ? r.bypass : '?', 4), cell(pc(r.plain), 5), cell(pc(r.plainFull), 5),
     cell(r.moves, 5), cell(r.least, 5), cell(r.must, 4), cell(r.own === null ? null : pc(r.own), 5),
     cell(pc(r.aim), 5), cell(pc(r.aimWin), 5), cell(r.room, 5), cell(r.time, 5), cell(r.wait, 5), cell(r.minutes, 6), cell(r.minutesFull, 6),
     '  ' + r.kinds + (r.short ? `  | ${r.short[0].join(' ')} ${pc(r.short[1])}` : '')].join(' ');
 }
-const HEAD = '  # ch s  luck  lkFul lz   tries trG  never  trFull trFG nevFu  hard depth  byp plain plnFl moves least must   own   aim aimWn  room  time  wait  min  minFl  kinds | shorter plan';
+const HEAD = '  # ch s  luck  lkFul lz   tries trG  never  trFull trFG nevFu  hard score depth  byp plain plnFl moves least must   own   aim aimWn  room  time  wait  min  minFl  kinds | shorter plan';
 
 // the chapter's own thing, by the chapter's number
 const OWNS = [null, 'puff', 'bounce', 'burrow', 'flip'];
@@ -420,9 +427,16 @@ export async function levels(dir) {
   });
 }
 
-// What the numbers in test/measures.json were measured on: the physics (core.js), every level and its way, in order.
+// What the numbers come out of: the physics and the measuring itself. Numbers kept anywhere are kept under this.
+export const CODE = ['public/core.js', 'tools/solve.mjs', 'tools/depth.mjs', 'tools/measure.mjs'];
+export function codeHash(dir) {
+  const h = createHash('sha256');
+  for (const f of CODE) h.update(f).update(fs.readFileSync(dir + '/' + f));
+  return h.digest('hex').slice(0, 12);
+}
+// What the numbers in test/measures.json were measured on: that code, every level and its way, in order.
 export function fingerprint(dir, list) {
-  const h = createHash('sha256').update(fs.readFileSync(dir + '/public/core.js'));
+  const h = createHash('sha256').update(codeHash(dir));
   h.update(JSON.stringify(list.map((l) => l.level))).update(JSON.stringify(list.map((l) => l.way)));
   return h.digest('hex').slice(0, 16);
 }

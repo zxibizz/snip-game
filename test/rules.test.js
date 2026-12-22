@@ -1,0 +1,88 @@
+// The rules a level is chosen by (vices, needDepth, the curve, score), each on a level that breaks it. The levels are written
+// out here as they were in version 0.4.0, so the test does not change with the game.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { CURVE, FIRST, LEAST_DEPTH, THRESHOLDS, CHAPTERS, vices, needDepth, target, breather } from '../tools/gen.mjs';
+import { measure, scoreOf } from '../tools/measure.mjs';
+import { CHAPTER } from '../public/hand.js';
+
+// level 63: a good level of two moves; level 94: three moves, all in plain sight; level 120: the last one of the game, which
+// the owner won with three plain moves and without the weathercock
+const TWO = { level: {"apple":[2,3],"goal":[8,14.8],"ropes":[[2,1.5]],"shrooms":[[2,12.5,12]],"buds":[[6.5,7,2]],"stars":[[2,8],[4.5,9],[6.5,9]]}, way: [[0.3,'r0'],[4.32,'b0']] };
+const PLAIN = { level: {"apple":[2.4,11.8],"goal":[8.3,15],"ropes":[[2.4,14.5]],"bubbles":[[2.4,11.8]],"burrows":[[5.9,6.1,7.2,10.4]],"blowers":[[0.8,8.2,0]],"thorns":[[1.3,4,0,1.9],[8.8,2.3,0,2]],"stars":[[2.4,9.4],[5.5,7.4],[8.3,5.9]]}, way: [[0.31,'r0'],[1.64,'puff0'],[4.14,'pop']] };
+const LAST = { level: {"apple":[1.9,9.5],"ropes":[[1.9,12]],"bubbles":[[1.9,9.5]],"blowers":[[0.5,5.8,0]],"flip":[8.7,15],"thorns":[[4.4,8.2,90,1.2]],"goal":[6.1,6.8],"stars":[[1.9,8.1],[4.2,4.6],[6,3.6]]}, way: [[0.24,'r0'],[1.64,'puff0'],[3.07,'flip']] };
+const all = (e, own) => measure(e.level, e.way, { own, deep: true });
+const two = all(TWO, 'bounce'), plain = all(PLAIN, 'burrow'), last = all(LAST, 'flip');
+// a level without a vice of depth anywhere, to change one number of
+const good = { ...two, depth: 5, deepest: 5, bypass: 0, bypassAll: true, plain: 0, plainFull: 0, least: 3 };
+const at = (m, c, place, intro = false) => vices(m, { chapter: c - 1, place: place - 1, intro });
+
+test('rules: shallow — a level of two moves does not stand where three are asked for', () => {
+  assert.equal(two.depth, 2);
+  assert.deepEqual(at(two, 3, 10), []);
+  assert.deepEqual(at(two, 3, 11), ['shallow']);
+  assert.deepEqual(at(two, 3, 12), [], 'a breather asks one move less');
+  assert.deepEqual(at(two, 3, 11, true), [], 'an introduction is free');
+  // the search ended before it knew the depth; no depth at all
+  assert.deepEqual(at({ ...good, depth: 4 }, 3, 11), ['shallow']);
+  assert.deepEqual(at({ ...good, depth: undefined, deepest: undefined }, 3, 11), ['shallow']);
+});
+
+test('rules: bypass — level 120 of 0.4.0, won without the new thing of its chapter', () => {
+  assert.equal(last.bypass, 3);
+  assert.ok(at(last, 5, 24).includes('bypass') && at(last, 5, 24).includes('shallow') && at(last, 5, 24).includes('plain'));
+  for (let place = 1; place <= CHAPTER; place++) assert.equal(at(last, 5, place).includes('bypass'), !breather(4, place - 1), `place ${place}`);
+  assert.ok(!at(last, 5, 24, true).includes('bypass'), 'an introduction is free');
+  assert.ok(!at(last, 1, 24).includes('bypass'), 'the garden has no new thing');
+  assert.deepEqual(at({ ...good, bypass: null, bypassAll: false }, 3, 11), ['bypass'], 'the search ended before it knew');
+});
+
+test('rules: plain — three moves in plain sight', () => {
+  assert.ok(plain.depth === 3 && plain.plain > 0.15);
+  assert.ok(at(plain, 4, 10).includes('plain'));
+  assert.ok(!at(plain, 4, 8).includes('plain'), 'not where two moves are enough');
+  assert.ok(!at(plain, 4, 12).includes('plain'), 'not a breather');
+  assert.ok(!at(plain, 4, 10, true).includes('plain'), 'an introduction is free');
+  assert.deepEqual([0.15, 0.16].map((p) => at({ ...good, plain: p }, 5, 11).length), [0, 1]);
+  assert.deepEqual([0.08, 0.09].map((p) => at({ ...good, plain: p }, 5, 13).length), [0, 1]);
+});
+
+test('rules: a level of four moves may take longer to learn and to play', () => {
+  const slow = { ...good, never: 0.55, neverFull: 0.7, time: 11 };
+  assert.deepEqual(at({ ...slow, depth: 4, deepest: 4 }, 4, 20), []);
+  assert.deepEqual(at({ ...slow, depth: 3, deepest: 3 }, 4, 10), ['time', 'never', 'neverFull']);
+  assert.deepEqual(at({ ...slow, never: 0.56, neverFull: 0.71, time: 11.1 }, 4, 20), ['time', 'never', 'neverFull']);
+});
+
+test('rules: the depth of the places grows through a chapter, a breather asks one less but not under two', () => {
+  LEAST_DEPTH.forEach((steps, c) => {
+    assert.equal(steps[0][0], 1);
+    steps.slice(1).forEach(([from, need], i) => assert.ok(from > steps[i][0] && need > steps[i][1], `chapter ${c + 1}`));
+    for (let p = 0; p < CHAPTER; p++) {
+      const need = steps.filter(([from]) => from <= p + 1).at(-1)[1];
+      assert.equal(needDepth(c, p), breather(c, p) ? Math.max(2, need - 1) : need, `chapter ${c + 1}, place ${p + 1}`);
+    }
+  });
+});
+
+test('rules: the curve of `score` — even growth inside a chapter, every chapter ends higher than the one before', () => {
+  CHAPTERS.forEach((_, c) => {
+    let before = -1;
+    for (let p = 0; p < CHAPTER; p++) {
+      if (breather(c, p)) { assert.ok(target(c, p) < target(c, p - 1), `the breather ${p + 1} of chapter ${c + 1}`); continue; }
+      assert.ok(target(c, p) > before, `chapter ${c + 1}, place ${p + 1}`);
+      before = target(c, p);
+    }
+    if (c) assert.ok(CURVE[c][1] > CURVE[c - 1][1] && CURVE[c][0] > CURVE[c - 1][0] && CURVE[c][0] < CURVE[c - 1][1], `chapter ${c + 1}`);
+  });
+  assert.equal(target(0, 0), FIRST.from);
+});
+
+test('rules: `score` is hard, the plan out of sight and the moves past the first together', () => {
+  assert.equal(scoreOf({ hard: 0, plain: 1, plainFull: 1, depth: 1 }), 0);
+  assert.equal(scoreOf({ hard: 3, plain: 0.25, plainFull: 0.25, depth: 3 }), 3);         // 1.5 + 0.5 + 1
+  assert.equal(scoreOf({ hard: 3, plain: 0.5, plainFull: 0, depth: 1 }), 1.93);          // the shares count 0.6 and 0.4
+  assert.equal(scoreOf({ hard: 0, plain: 0, plainFull: 0, depth: 1 }), 1.41);            // not under 2%
+  assert.equal(last.score, scoreOf(last));
+  assert.ok(THRESHOLDS.long.depth === 4);
+});

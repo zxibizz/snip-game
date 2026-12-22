@@ -44,7 +44,7 @@ The genre is the one of "cut the rope" games; the hedgehog, the look, the levels
 - `server/` — Node 22 without dependencies: static files and `/healthz`.
 - `test/` — `node --test test/*.test.js` (well under a minute): `core.test.js` (the rules; every level has three stars, is inside
   the field, is solved by its way and forgives a finger 0.1 s off; in a built level every move is needed),
-  `levels.test.js` (how the levels go for a player, see Levels; reads `measures.json`), `kit.test.js` comes from
+  `levels.test.js` (how the levels go for a player, see Levels; reads `measures.json`), `rules.test.js` (the rules of the order), `kit.test.js` comes from
   game-kit.
 - `e2e/play.py` — the game in Chromium (`pwpy e2e/play.py`; `--all` lets the bot play all 120 levels, `--part 1/3` one
   third of the bot's share, to run the parts side by side), screenshots in `~/tmp/e2e/snip/`.
@@ -94,11 +94,17 @@ stars): a search through the game, every possible move every 0.1 s, near states 
 every move 0.2 s of room. The search stops after a number of steps, not seconds; when it stops early `deepest` is more than
 `depth`, and `depth` is only the least it can be. `bypass` is the number of moves of such a win without the chapter's new
 thing (0: there is none). `plain` / `plainFull` are the shares of wins / of three stars of a player who touches every
-thing once at most, when the apple comes to it: high means the plan is in plain sight. `gen.mjs` does not use these numbers
-yet.
+thing once at most, when the apple comes to it: high means the plan is in plain sight.
 
-**The order.** `hard` follows a curve, `CURVE` in `tools/gen.mjs`: a value at the first and the last place of every
-chapter, a straight line between (the first chapter's first places are easier still). A level may be `TOLERANCE` off its
+**The score.** `score` is what the order goes by: 0.5 · `hard` + 0.25 · t + 0.5 · (`depth` − 1), where t = −log2 of
+0.6 · `plain` + 0.4 · `plainFull` (not under 0.02). `hard` stays in the tables. Three vices come from the depth: `shallow` (fewer
+moves than `LEAST_DEPTH` asks for at the place, or the search did not find out), `bypass` (chapters 2 to 5: it can be won
+without the new thing), `plain` (where three moves or more are asked for, the plain player wins too often). The
+introductions are free of them, the breathers of the last two. Levels of four moves and more have wider limits for `never`,
+`neverFull` and `time` (`THRESHOLDS.long`).
+
+**The order.** `score` follows a curve, `CURVE` in `tools/gen.mjs`: a value at the first and the last place of every
+chapter, a straight line between (the first chapter's first eight places are easier still and keep their levels). A level may be `TOLERANCE` off its
 place. Every `REST_EVERY`-th place is a breather, lower than the line. A chapter starts easier than the one before ends,
 but harder than that one began. The hand-made levels with a hint, and the first one of every chapter, come first (they
 bring a thing in; nothing of it is seen before). A chapter's new thing works in the wins of at least `ownLevels` of its
@@ -108,31 +114,35 @@ everywhere), the same moves are not asked more than `KINDS_MOST` times in a chap
 the same trick (`tricks()`). Designed levels go first into the places (`DESIGNED_LEAST`).
 
 **The tests.** The numbers of all 120 levels, in the order of the game, are in `test/measures.json`, with a fingerprint
-of `core.js` and of every level with its way. `test/levels.test.js` checks the vices, the curve, the breathers, the
+of the code that measures (`core.js`, `solve.mjs`, `depth.mjs`, `measure.mjs`) and of every level with its way.
+`test/rules.test.js` tries the rules on levels that break them. `test/levels.test.js` checks the vices, the curve, the breathers, the
 chapters' starts and the rules of the order against it, and asks of the levels themselves that nothing lies on anything,
 that they are whole and that a thing is first seen where it is brought in. Then it measures the cheap numbers of every
 level again and all the numbers of ten of them, and fails if the file says something else. When the fingerprint does not
-fit — after a change of `core.js`, of a level or of the order — the test fails and names the command:
+fit — after a change of that code, of a level or of the order — the test fails and names the command:
 
 ```sh
 node tools/solve.mjs                  # the ways of the hand-made levels (public/solutions.js)
 node tools/gen.mjs                    # builds what is missing in the pool, orders the chapters, writes levels-gen.js
-node tools/gen.mjs --select           # only orders them again from the pool (under a minute)
+node tools/gen.mjs --select           # only orders them again from the pool (under a minute); --dry: writes nothing
 node tools/gen.mjs --add new.json 3   # takes designed levels into chapter 3 (see below)
+node tools/gen.mjs --rekey OLD        # takes over the numbers of the pool after a change of the code (see below)
 node tools/measure.mjs --write        # test/measures.json, about 3 minutes on 3 processes (JOBS=3 by default)
 node tools/measure.mjs 46 47          # only these levels, as a table (nothing is written)
 node --test test/*.test.js            # about 15 seconds
 ```
 
 **New designed levels.** `--add` reads a JSON list of `{ "idea", "level", "way" }` (`way`: `[[seconds, move], …]`), and
-takes those that are whole, give three stars on their way, are not crowded and have no vice; for each of the others it
+takes those that are whole, give three stars on their way, are not crowded and have no vice at some place of the chapter; for each of the others it
 says why. Then `node tools/gen.mjs` and `node tools/measure.mjs --write`.
 
 **The pool.** The candidates and their numbers are kept outside the repo (`~/tmp/snip/pool`, or `POOL=…`), and the levels
 in the repo were chosen from a pool grown over several runs: from an empty one `gen.mjs` builds for a long time and may
-give other levels. A file of the pool is not made again while it is there: after a change of the physics (`core.js`) start
-with an empty pool, after a change of the hand-made levels of a chapter delete its `hand<N>.json` (N from 0); then
-`solve.mjs`, `gen.mjs`, `measure.mjs --write`.
+give other levels. The numbers are in `numbers/<hash of the code that measures>.jsonl` there, so after a change of that code
+the old ones are not used. If the change should not change them, `--rekey OLD` (the old hash) measures 40 levels again and takes
+all the numbers over when those are the same; else run `gen.mjs` without `--select`, it measures everything again (hours).
+After a change of the physics (`core.js`) start with an empty pool. An empty place is reported with what it waits for, and
+nothing is written then. After a change of the hand-made levels: `solve.mjs`, `gen.mjs`, `measure.mjs --write`.
 
 Both `solve.mjs` and `measure.mjs` measure how much room a finger has: `window` (`room` in `measure.mjs`) as above;
 `slack` is the share of replays that still get everything when every move is up to 0.1 s off. The tests ask for a window
