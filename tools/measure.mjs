@@ -26,7 +26,14 @@
 // - the accuracy needed: `aim` / `aimWin`, the share of replays of the level's way that get all stars / the win
 //   when every move is 0.1 s (sigma) off and the moves after it come late with it; `room`, `narrowest` of solve.mjs;
 // - boredom: `time` of the way in seconds, `wait` its longest stretch with no move and no event;
-// - `kinds`: the moves and events of the way in order (without stars).
+// - `kinds`: the moves and events of the way in order (without stars);
+// - how deep the level is (tools/depth.mjs, only when asked for with `deep`; the table and the file have it): `depth`, the
+//   fewest moves of a win with room for a hand (0.2 s a move), found by going through the game; `deepest` is the most it can
+//   be (the moves of the way a win needs): more than `depth` when the search came to its limit first, and `depth` is then
+//   only the least it can be; `bypass`: the moves of a win with room without the chapter's new thing (as many as BYPASS
+//   are looked for), 0: there is none, null: the garden, or the search came to its limit (`bypassAll` is false then);
+//   `bypassWay`: that win; `plain`, `plainFull`: the shares of wins and of wins with all stars of a player who touches
+//   every thing once at most, and when the apple is at the right place for it.
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
@@ -34,8 +41,10 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { Game, act, movesOf, normalize, DT } from '../public/core.js';
 import { narrowest } from './solve.mjs';
+import { search, steady, plain } from './depth.mjs';
 
 export const CLICKS = 300, PLAYERS = 40, VARIANTS = 12, AIMS = 200;
+export const BYPASS = 4;    // moves of a win without the chapter's new thing that are looked for
 export const TRIES = 25, TRIES_FULL = 40;
 const LIMIT = 14;        // seconds a game may take (as in solve.mjs)
 const TAIL = 6;          // seconds a plan is waited out after its last move (a way is never longer than 5 s after its last move)
@@ -295,8 +304,27 @@ export function cheap(level, way, ctx = context(level), seed = hash(level)) {
   return res;
 }
 
+// The numbers of how deep a level is.
+export function deep(level, way, { own = null, seed = hash(level), ctx = context(level) } = {}) {
+  const one = own ? OWN[own] : null, res = {};
+  let most = BYPASS + 1;
+  if (way && way.length && run(ctx, way).won) {
+    const short = prune(ctx, way);
+    most = steady(level, short) ? short.length : way.length;
+  }
+  const d = search(level, most);
+  res.depth = d.moves ?? Math.min(most, d.done + 1); res.deepest = d.moves ?? most;
+  const b = one ? search(level, BYPASS, { own: one }) : null;
+  res.bypassAll = !b || b.moves !== null || b.done === BYPASS;
+  res.bypass = b && res.bypassAll ? b.moves ?? 0 : null;
+  res.bypassWay = b ? b.way : null;
+  const p = plain(level, seeded(seed, 4));
+  res.plain = round(p.win, 3); res.plainFull = round(p.full, 3);
+  return res;
+}
+
 // The numbers of one level; null if `giveUp` said so after the cheap ones (the learners are not counted then).
-export function measure(level, way, { own = null, clicks = CLICKS, players = PLAYERS, giveUp = null } = {}) {
+export function measure(level, way, { own = null, clicks = CLICKS, players = PLAYERS, giveUp = null, deep: far = false } = {}) {
   const seed = hash(level), uni = universe(level), ctx = context(level), res = {};
   const one = own ? OWN[own] : null, has = !!(way && way.length);
 
@@ -332,20 +360,21 @@ export function measure(level, way, { own = null, clicks = CLICKS, players = PLA
   res.short = top ? [top[0] ? top[0].split(' ') : [], round(top[1] / players)] : null;
 
   res.room = has ? narrowest(level, way) : null;
+  if (far) Object.assign(res, deep(level, way, { own, seed, ctx }));
   return res;
 }
 
 // Many levels in processes: list is [{ level, way, own }]; the answers come in the order of the list (null: given up),
 // whatever the number of processes. giveUp has to be an object of limits (see gaveUp) unless jobs is 1.
 // each(i, answer) is called as they come, in the order of the list.
-export async function measureAll(list, { jobs = 3, giveUp = null, each = null, cheapOnly = false } = {}) {
+export async function measureAll(list, { jobs = 3, giveUp = null, each = null, cheapOnly = false, deep = true } = {}) {
   jobs = Math.max(1, Math.min(list.length, jobs, os.cpus().length));
   const results = new Array(list.length);
   let shown = 0;
   const show = () => { while (shown < list.length && shown in results) { if (each) each(shown, results[shown]); shown++; } };
   if (typeof giveUp === 'function' && jobs > 1) throw new TypeError('measureAll: a function cannot go to another process; pass an object of limits or jobs: 1');
   if (jobs === 1) {
-    list.forEach((item, i) => { results[i] = cheapOnly ? cheap(item.level, item.way) : measure(item.level, item.way, { own: item.own, giveUp }); show(); });
+    list.forEach((item, i) => { results[i] = cheapOnly ? cheap(item.level, item.way) : measure(item.level, item.way, { own: item.own, giveUp, deep }); show(); });
     return results;
   }
   let next = 0, done = 0;
@@ -354,7 +383,7 @@ export async function measureAll(list, { jobs = 3, giveUp = null, each = null, c
     for (let w = 0; w < jobs; w++) {
       const worker = new Worker(fileURLToPath(import.meta.url));
       workers.push(worker);
-      const give = () => { if (next < list.length) worker.postMessage({ i: next, item: list[next++], giveUp, cheapOnly }); else worker.terminate(); };
+      const give = () => { if (next < list.length) worker.postMessage({ i: next, item: list[next++], giveUp, cheapOnly, deep }); else worker.terminate(); };
       worker.on('message', ({ i, res }) => { results[i] = res; show(); if (++done === list.length) resolve(); else give(); });
       worker.on('error', reject);
       give();
@@ -371,11 +400,12 @@ function line(r) {
   const t = (x) => (x ? `${x.med}/${x.p80}` : '-');
   return [cell(r.n, 3), cell(r.chapter, 2), r.source === 'hand' ? 'h' : 'b', cell(pc(r.luck), 5), cell(pc(r.luckFull), 5), r.lazy ? (r.lazyFull ? ' F' : ' w') : ' -',
     cell(t(r.tries), 7), cell(r.triesG, 5), cell(pc(r.never), 5), cell(t(r.triesFull), 7), cell(r.triesFullG, 5), cell(pc(r.neverFull), 5), cell(r.hard, 5),
+    cell(r.depth === r.deepest ? r.depth : r.depth + '+', 5), cell(r.bypassAll ? r.bypass : '?', 4), cell(pc(r.plain), 5), cell(pc(r.plainFull), 5),
     cell(r.moves, 5), cell(r.least, 5), cell(r.must, 4), cell(r.own === null ? null : pc(r.own), 5),
     cell(pc(r.aim), 5), cell(pc(r.aimWin), 5), cell(r.room, 5), cell(r.time, 5), cell(r.wait, 5), cell(r.minutes, 6), cell(r.minutesFull, 6),
     '  ' + r.kinds + (r.short ? `  | ${r.short[0].join(' ')} ${pc(r.short[1])}` : '')].join(' ');
 }
-const HEAD = '  # ch s  luck  lkFul lz   tries trG  never  trFull trFG nevFu  hard moves least must   own   aim aimWn  room  time  wait  min  minFl  kinds | shorter plan';
+const HEAD = '  # ch s  luck  lkFul lz   tries trG  never  trFull trFG nevFu  hard depth  byp plain plnFl moves least must   own   aim aimWn  room  time  wait  min  minFl  kinds | shorter plan';
 
 // the chapter's own thing, by the chapter's number
 const OWNS = [null, 'puff', 'bounce', 'burrow', 'flip'];
@@ -424,5 +454,5 @@ if (isMainThread) {
     }
   }
 } else {
-  parentPort.on('message', ({ i, item, giveUp, cheapOnly }) => parentPort.postMessage({ i, res: cheapOnly ? cheap(item.level, item.way) : measure(item.level, item.way, { own: item.own, giveUp }) }));
+  parentPort.on('message', ({ i, item, giveUp, cheapOnly, deep: far }) => parentPort.postMessage({ i, res: cheapOnly ? cheap(item.level, item.way) : measure(item.level, item.way, { own: item.own, giveUp, deep: far }) }));
 }

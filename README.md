@@ -88,6 +88,15 @@ the chapter's new thing worked; `aim` / `aimWin`, how often the level's way stil
 (`vices()` in `tools/gen.mjs`) when a number is past its threshold: it plays itself, it needs a hair's breadth aim, it
 takes too long, it makes learners give up. The thresholds are `THRESHOLDS` at the top of `tools/gen.mjs`.
 
+**How deep a level is.** The learners tap nearly at random, so a level can be hard for them and plain for a person who
+sees the plan. `tools/depth.mjs` adds what they miss. `depth` is the fewest moves a level can be won with (won, not all
+stars): a search through the game, every possible move every 0.1 s, near states taken for one, and only wins that leave
+every move 0.2 s of room. The search stops after a number of steps, not seconds; when it stops early `deepest` is more than
+`depth`, and `depth` is only the least it can be. `bypass` is the number of moves of such a win without the chapter's new
+thing (0: there is none). `plain` / `plainFull` are the shares of wins / of three stars of a player who touches every
+thing once at most, when the apple comes to it: high means the plan is in plain sight. `gen.mjs` does not use these numbers
+yet.
+
 **The order.** `hard` follows a curve, `CURVE` in `tools/gen.mjs`: a value at the first and the last place of every
 chapter, a straight line between (the first chapter's first places are easier still). A level may be `TOLERANCE` off its
 place. Every `REST_EVERY`-th place is a breather, lower than the line. A chapter starts easier than the one before ends,
@@ -110,7 +119,7 @@ node tools/solve.mjs                  # the ways of the hand-made levels (public
 node tools/gen.mjs                    # builds what is missing in the pool, orders the chapters, writes levels-gen.js
 node tools/gen.mjs --select           # only orders them again from the pool (under a minute)
 node tools/gen.mjs --add new.json 3   # takes designed levels into chapter 3 (see below)
-node tools/measure.mjs --write        # test/measures.json, about 2 minutes on 3 processes (JOBS=3 by default)
+node tools/measure.mjs --write        # test/measures.json, about 3 minutes on 3 processes (JOBS=3 by default)
 node tools/measure.mjs 46 47          # only these levels, as a table (nothing is written)
 node --test test/*.test.js            # about 15 seconds
 ```
