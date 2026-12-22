@@ -53,9 +53,7 @@ const cardOf = LEVELS.map((l) => designed.find((d) => JSON.stringify(d.level) ==
 const winOf = (i) => (cardOf[i] && cardOf[i].win) || null;   // the plain win of a level with two ideas
 const pinned = (i) => chapterOf(i) === 0 && !!(cardOf[i] && cardOf[i].first);   // set by hand at the start of the game
 // the first levels, by hand: a different one after another, easy to win (place 13 is the generator's)
-const START_ORDER = { 1: 'onechain', 2: 'overwall', 3: 'tether', 4: 'pendbud', 5: 'yoyo', 6: 'relay12', 7: 'pastpeg', 8: 'cup3', 9: 'threevines', 10: 'monkey', 11: 'slackpull', 12: 'roof', 14: 'tworoads' };
-// Twins (one is the other moved) that were there before the rule: the next work on the chapters 2 to 6 is to empty this list.
-const TWINS = ['38 48', '62 68', '82 86', '87 89'];
+const START_ORDER = { 1: 'onechain', 2: 'overwall', 3: 'tether', 4: 'pendbud', 5: 'yoyo', 6: 'relay12', 7: 'swoop', 8: 'cup3', 9: 'slingshot', 10: 'monkey', 11: 'hop', 12: 'roof', 14: 'tworoads' };
 
 test('the game: five chapters of 24 levels and a sixth of 8 to 24, if it is there; they open with 40, 85, 130, 175, 220 stars', () => {
   assert.equal(CHAPTER, 24);
@@ -95,8 +93,7 @@ test('levels: no two levels of the game look alike', () => {
 test('levels: no level is another one moved over the field', () => {
   const twins = [];
   LEVELS.forEach((a, i) => LEVELS.slice(i + 1).forEach((b, k) => { if (shiftOf(a, b, SHIFT_LEAST) < SHIFT_LEAST) twins.push(`${i + 1} ${i + k + 2}`); }));
-  none(twins.filter((t) => !TWINS.includes(t)), 'twins (shiftOf, SHIFT_LEAST in tools/gen.mjs)');
-  assert.deepEqual(TWINS.filter((t) => !twins.includes(t)), [], 'no twins any more: take them off the list TWINS');
+  none(twins, 'twins (shiftOf, SHIFT_LEAST in tools/gen.mjs)');
 });
 
 test('start: the first levels stand in the order they were given, with the hints of the swipe and of the pop', () => {

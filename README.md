@@ -126,7 +126,7 @@ taken when it is the same without one of its vines, bubbles, buds, mushrooms or 
 rest of the way still brings three stars. Only a blower may be there to mislead. Where a level
 has a plain win of its own (`win`, below), a thing has to be needed by one of the two, the way or the win. The same picture
 moved over the field is not a new level either: `shiftOf()` puts one level on the other in the best way, and under
-`SHIFT_LEAST` they are twins (four pairs of the chapters 2 to 6 are older than the rule: `TWINS` in the test).
+`SHIFT_LEAST` they are twins, and there are none in the game.
 
 **The start.** The first five levels decide whether a player comes back, and the player is a child of five or a grown-up. So
 winning is easy there, and all three stars are another idea on the same level: the child gets the apple to the hedgehog, the
