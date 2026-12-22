@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { Game, act, segDist, W, H, DT, APPLE_R, EAT_R, BUBBLE_R, BURROW_R } from '../public/core.js';
+import { Game, act, segDist, W, H, DT, APPLE_R, STAR_R, EAT_R, BUBBLE_R, BURROW_R } from '../public/core.js';
 import { play, slack, centre, narrowest, WINDOW } from './solve.mjs';
 import { HAND, CHAPTER } from '../public/hand.js';
 import { SOLUTIONS } from '../public/solutions.js';
@@ -68,6 +68,7 @@ export function startOf(level) {
   return ropes[0] && ropes[0][0] === ax ? 'hang' : 'swing';
 }
 export const sameOf = (e) => `${Array.isArray(e.kinds) ? e.kinds[0] : 'hand'}|${e.m.kinds}`;
+// A breather asks no more than 2 of `least`: the third move of the late places is not for a rest.
 // the names of the thresholds a level (the numbers of measure.mjs) does not hold; intro: a hand-made level that brings
 // something new in (free of "it plays itself"); place: from 0, where it stands in its chapter
 export function vices(m, { chapter: c, place = 0, intro = false }) {
@@ -76,7 +77,8 @@ export function vices(m, { chapter: c, place = 0, intro = false }) {
   if (!free) {
     if (m.luck > T.luck(c)) v.push('luck');
     if (m.lazy) v.push('lazy');
-    if (T.least(c, place) && (m.least === null || m.least < T.least(c, place))) v.push('least');
+    const least = breather(c, place) ? Math.min(2, T.least(c, place)) : T.least(c, place);
+    if (least && (m.least === null || m.least < least)) v.push('least');
   }
   if (m.aim < T.aim) v.push('aim');
   if (m.aimWin < T.aimWin) v.push('aimWin');
@@ -631,6 +633,52 @@ export function misfit(level) {
   }
   return [...new Set(bad)];
 }
+// Nothing lies on anything else at the start: the middles are at least the two seen radii apart (public/view.js draws
+// them so), CROWD_TOUCH of touching allowed. A vine's peg is CROWD_PEG from the apple, or the vine is not seen. Meant to
+// lie on each other: the bubble around the apple, a star on a vine, whatever is inside the reach of a bud.
+export const SEEN_R = {
+  star: (0.88 + 0.17) * STAR_R,   // the points and half of the soft edge
+  burrow: BURROW_R * 1.3,         // the rim
+  bubble: BUBBLE_R,
+  blower: 0.6,                    // the horn
+  hog: 1.2,                       // the coat: between the valleys and the tips of its spikes, around the middle of the body
+  apple: APPLE_R,
+  thorn: 0.44,                    // the spikes, to both sides of the twig
+  shroom: 0.5,                    // the cap and the stem, along its width
+};
+export const HOG_UP = 0.42, CROWD_TOUCH = 0.1, CROWD_PEG = 1;
+// the names of what lies on what, in words; an empty list: the level is clear
+export function crowd(level) {
+  const L = new Game(level, { visual: false }).level, bad = [], S = SEEN_R;
+  const hog = { x: L.goal.x, y: L.goal.y - HOG_UP };
+  const dot = (p, r, name) => ({ x0: p.x, y0: p.y, x1: p.x, y1: p.y, r, name });
+  // a long thing: its middle line, `end` shorter at both ends (the round end of the line makes up for it)
+  const bar = (s, r, end, name) => { const h = Math.max(0, s.half - end), cx = Math.cos(s.a) * h, sy = Math.sin(s.a) * h; return { x0: s.x - cx, y0: s.y - sy, x1: s.x + cx, y1: s.y + sy, r, name }; };
+  const meet = (a, b) => {
+    const d = a.x0 === a.x1 && a.y0 === a.y1 ? segDist(a.x0, a.y0, a.x0, a.y0, b.x0, b.y0, b.x1, b.y1) : segDist(a.x0, a.y0, a.x1, a.y1, b.x0, b.y0, b.x1, b.y1);
+    if (d < a.r + b.r - CROWD_TOUCH) bad.push(`${a.name} on ${b.name} (${R(d)} of ${R(a.r + b.r)})`);
+  };
+  const H1 = dot(hog, S.hog, 'the hedgehog'), apple = dot(L.apple, S.apple, 'the apple');
+  const stars = L.stars.map((p, i) => dot(p, S.star, 'star ' + (i + 1)));
+  const holes = L.burrows.flat().map((p, i) => dot(p, S.burrow, 'burrow ' + (i + 1)));
+  const blowers = L.blowers.map((p, i) => dot(p, S.blower, 'blower ' + (i + 1)));
+  const bubbles = L.bubbles.filter((b) => Math.hypot(b.x - L.apple.x, b.y - L.apple.y) > 0.01).map((p, i) => dot(p, S.bubble, 'bubble ' + (i + 1)));
+  const thorns = L.thorns.map((s, i) => bar(s, S.thorn, 0, 'thorn ' + (i + 1)));
+  const shrooms = L.shrooms.map((s, i) => bar(s, S.shroom, S.shroom, 'mushroom ' + (i + 1)));
+  // what the eye sees of the apple: the bubble around it, if it starts in one
+  const core = bubbles.length < L.bubbles.length ? dot(L.apple, S.bubble, 'the apple') : apple;
+  for (const s of stars) for (const o of [...holes, H1, ...blowers, ...bubbles]) meet(s, o);
+  for (const b of bubbles) for (const o of [H1, ...holes, ...blowers, core]) meet(b, o);
+  // a star on the apple (or its bubble): no touching at all from the apple itself, or it is taken in the first frame
+  L.stars.forEach((p, i) => { const d = Math.hypot(p.x - L.apple.x, p.y - L.apple.y), need = Math.max(APPLE_R + STAR_R, core.r + S.star - CROWD_TOUCH); if (d < need) bad.push(`star ${i + 1} on the apple (${R(d)} of ${R(need)})`); });
+  for (const h of holes) for (const o of [H1, core]) meet(h, o);
+  holes.forEach((h, i) => holes.slice(i + 1).forEach((o) => meet(h, o)));
+  for (const b of blowers) for (const o of [H1, core, ...holes]) meet(b, o);
+  for (const t of thorns) for (const o of [apple, ...stars, H1, ...blowers, ...holes, ...bubbles]) meet(t, o);
+  for (const s of shrooms) for (const o of [H1, ...stars, ...holes, ...bubbles]) meet(s, o);
+  L.ropes.forEach((r, i) => { const d = Math.hypot(r.x - L.apple.x, r.y - L.apple.y); if (d < CROWD_PEG - CROWD_TOUCH) bad.push(`the peg of vine ${i + 1} on the apple (${R(d)} of ${CROWD_PEG})`); });
+  return bad;
+}
 // what the test of the built levels asks besides: the apple stays on the screen on its way, every move of the way is needed,
 // moves are not on top of each other, the hedgehog is not by the apple; the names of what a level with its way breaks
 export function misway(level, way) {
@@ -712,6 +760,9 @@ const alike = (a, b) => !!(a && b) && tricks(a).some((t) => tricks(b).includes(t
 // the first chapter whose things a level may use (a level does not show what a later chapter brings)
 export const earliest = (level) => (level.flip ? 4 : (level.burrows || []).length ? 3 : (level.shrooms || []).length ? 2 : (level.blowers || []).length ? 1 : 0);
 export const DESIGNED_LEAST = 16;   // designed levels in a chapter, where there are enough
+// chapters 2 to 5 start with their new thing: of the OPENING.length places after the introduction (from place
+// OPENING.from, from 0) at least OPENING.own have `own` of the threshold
+export const OPENING = { from: 1, length: 5, own: 4 };
 // entries: { hand?, designed?, level, way, m, kinds }; returns the 24 in order, each with `place`, `off` (how far from its
 // place on the curve) and `intro`; `tries`: the orders of the places that are tried (the best result stays)
 export function arrange(c, entries, tries = Number(process.env.ARRANGE_TRIES) || 300) {
@@ -737,7 +788,8 @@ export function arrange(c, entries, tries = Number(process.env.ARRANGE_TRIES) ||
   for (let t = 0; t < tries; t++) {
     const res = once(c, free, base, popAt, t ? rnd : null);
     if (!best || less(res.score, best.score)) best = res;
-    if (best.score[0] === 0 && best.score[1] === 0 && best.score[2] === 0 && best.score[3] === 0 && t >= 40) break;
+    // all the rules hold: still many orders more, for as many designed levels as there is room for
+    if (best.score[0] === 0 && best.score[1] === 0 && best.score[2] === 0 && best.score[3] === 0 && t >= 250) break;
   }
   return best.out;
 }
@@ -747,6 +799,7 @@ const less = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) r
 function once(c, free, base, popAt, rnd) {
   const T = THRESHOLDS, out = base.slice(), used = new Set();
   const isOwn = (e) => c === 0 || (e.m.own !== null && e.m.own >= T.own);
+  const opening = (p) => c > 0 && p >= OPENING.from && p < OPENING.from + OPENING.length;
   const places = [];
   for (let p = 0; p < CHAPTER; p++) if (!out[p]) places.push(p);
   const near = (p) => (e) => e.m.hard - target(c, p);
@@ -764,6 +817,8 @@ function once(c, free, base, popAt, rnd) {
       if (c >= 1 && out.filter((o) => o && o.m.kinds === e.m.kinds).length >= KINDS_MOST) return false;
     }
     if (relax < 1 && !isOwn(e) && out.filter((o) => o && !isOwn(o)).length >= CHAPTER - T.ownLevels) return false;
+    if (relax < 1 && !isOwn(e) && opening(p) && out.filter((o) => o && opening(o.place) && !isOwn(o)).length >= OPENING.length - OPENING.own) return false;
+    if (relax < 2 && [out[p - 1], out[p + 1]].some((o) => alike(o, e))) return false;
     return true;
   };
   const jit = () => (rnd ? rnd() * 0.12 : 0);
@@ -879,11 +934,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '-
     if (c < MIDS.length) for (let b = 0; fs.existsSync(file({ c, batch: b, mid: true })); b++) entries.push(...load({ c, batch: b, mid: true }));
     if (c === 0) for (let b = 0; fs.existsSync(file({ c, batch: b, one: true })); b++) entries.push(...load({ c, batch: b, one: true }));
     if (c === 0) for (let b = 0; fs.existsSync(file({ c, batch: b, easy: true })); b++) entries.push(...load({ c, batch: b, easy: true }));
-    return entries;
+    return entries.filter((e) => e.hand !== undefined || !crowd(e.level).length);
   };
   // a designed level of a neighbour chapter, as it would stand in chapter c (its own thing measured for c)
   const there = (e, c) => ({ ...e, c, moved: true, home: e.c, m: { ...e.m, own: e.ownAt[c] ?? null } });
-  const homes = CHAPTERS.map((_, c) => numbers.filter((e) => e.c === c));
+  for (const e of numbers) if (crowd(e.level).length) log(`designed level of chapter ${e.c + 1} left out: ${crowd(e.level).join(', ')} (${e.idea})`);
+  const homes = CHAPTERS.map((_, c) => numbers.filter((e) => e.c === c && !crowd(e.level).length));
+  HAND.forEach((ch, c) => ch.forEach((level, i) => { if (crowd(level).length) log(`hand-made ${i + 1} of chapter ${c + 1}: ${crowd(level).join(', ')}`); }));
   const placeIn = (c, extra) => {
     const entries = [...pool(c), ...homes[c], ...extra];
     const placed = arrange(c, entries).map((e) => e && { ...e, chapter: c });
@@ -895,7 +952,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '-
   for (const c of CHAPTERS.map((_, k) => k).sort((a, b) => homes[a].length - homes[b].length)) {
     if (results[c].filter((e) => e && e.designed).length >= CHAPTER - 1 && results[c].every(Boolean)) continue;
     const extra = [c - 1, c + 1].filter((k) => k >= 0 && k < CHAPTERS.length).flatMap((k) => homes[k]
-      .filter((e) => earliest(e.level) <= c && e.ownAt && (!taken.has(e.key) || taken.get(e.key) === c)).map((e) => there(e, c)));
+      .filter((e) => earliest(e.level) <= c && e.ownAt && (!taken.has(e.key) || taken.get(e.key) === c)).map((e) => there(e, c)))
+      .filter((e) => e.home === 0 || (e.m.own !== null && e.m.own >= THRESHOLDS.own));
     // the ones the neighbour does not use itself, and only those
     const free = extra.filter((e) => !taken.has(e.key));
     if (process.env.DEBUG_GEN) log(`chapter ${c + 1}: ${free.length} designed levels of the neighbours offered`);
@@ -938,6 +996,7 @@ async function addDesigned(from, c, jobs) {
     if (!play(level, e.way).full) { why.push(`#${i}: the way does not bring three stars`); continue; }
     const mw = misway(level, e.way);
     if (mw.length) { why.push(`#${i}: ${mw.join(', ')}`); continue; }
+    if (crowd(level).length) { why.push(`#${i}: ${crowd(level).join(', ')}`); continue; }
     const text = JSON.stringify(level);
     if (seen.has(text)) { why.push(`#${i}: already there`); continue; }
     seen.add(text);
