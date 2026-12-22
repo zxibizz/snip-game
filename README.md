@@ -13,8 +13,8 @@ Five chapters of 24 levels, each bringing something new, and a sixth where all o
 - the evening, dark blue (73–96): burrows — in at one hole, out of the other at the same speed, the vines stay behind;
 - the night, plum (97–120): the weathercock — a tap turns the pull of the earth over, the apple falls up and a bubble
   sinks, until the next tap;
-- the late evening, deep green (from 121 on): nothing new, the things of all the chapters together. It has 8 to 24 levels, as
-  many as there are good ones, and is not there while there are fewer than 8.
+- the late evening, deep green (121–144): nothing new, the things of all the chapters together. It has as many levels as
+  there are good ones, 8 to 24; now it is full.
 
 A chapter starts with the hand-made levels that show its new thing where it cannot go wrong; most of the rest were
 thought up by AI, a few are built by `tools/gen.mjs`, and the whole chapter goes from easy to hard on a curve of

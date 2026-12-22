@@ -59,7 +59,7 @@ export const LEAST_DEPTH = [
   [[1, 2], [11, 3], [24, 4]],
   [[1, 2], [9, 3], [20, 4]],
   [[1, 2], [5, 3], [15, 4], [24, 5]],   // 24: 4 when there is no level of 5 moves
-  [[1, 3], [5, 4]],                     // its last place: LAST_DEPTH, if there is such a level
+  [[1, 3], [8, 4]],                     // its last place: LAST_DEPTH, if there is such a level
 ];
 // The sixth chapter, where the things of the others work together: nothing new, no hand-made or built levels, only designed
 // ones the chapters 3 to 5 leave over and its own. It is as long as there are levels for it (`size`, LAST_LEAST to CHAPTER;
@@ -874,7 +874,7 @@ export function arrange(c, entries, tries = Number(process.env.ARRANGE_TRIES) ||
     const res = once(c, free, base, popAt, t ? rnd : null, { size, lastDepth });
     if (!best || less(res.score, best.score)) best = res;
     // all the rules hold: still many orders more, for as many designed levels as there is room for
-    if (best.score[0] === 0 && best.score[1] === 0 && best.score[2] === 0 && best.score[3] === 0 && t >= 250) break;
+    if (best.score[0] === 0 && best.score[1] === 0 && best.score[2] === 0 && best.score[3] === 0 && best.score[4] === 0 && t >= 250) break;
   }
   return best.out;
 }
@@ -956,7 +956,11 @@ function once(c, free, base, popAt, rnd, { size, lastDepth }) {
   }
   const got = out.filter(Boolean), designed = got.filter((e) => e.designed && tierOf(e, c) === 0).length;
   const pairs = out.filter((e, p) => e && out[p + 1] && alike(e, out[p + 1])).length;
-  const score = [size - got.length, got.filter((e) => e.relaxed).length, Math.max(0, Math.min(DESIGNED_LEAST, free.filter((e) => e.designed).length) - designed), pairs, -designed, R(got.reduce((a, e) => a + Math.abs(e.off || 0), 0))];
+  // steps down of more than TOLERANCE between the breathers, and breathers that are not easier than both sides (what the tests ask)
+  const line = got.filter((e) => !e.intro && !breather(c, e.place, size));
+  const rough = line.filter((e, i) => i && e.m.score < line[i - 1].m.score - TOLERANCE - 1e-9).length
+    + got.filter((e) => breather(c, e.place, size) && [out[e.place - 1], out[e.place + 1]].some((o) => o && o.m.score <= e.m.score)).length;
+  const score = [size - got.length, got.filter((e) => e.relaxed).length, Math.max(0, Math.min(DESIGNED_LEAST, free.filter((e) => e.designed).length) - designed), pairs, rough, -designed, R(got.reduce((a, e) => a + Math.abs(e.off || 0), 0))];
   return { out, score };
 }
 
