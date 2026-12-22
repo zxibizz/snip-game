@@ -108,7 +108,7 @@ introductions are free of them, the breathers of the last two. Levels of four mo
 (`THRESHOLDS.roomy`); their giving up measures there how long the plan is, not how tedious the level is.
 
 **The order.** `score` follows a curve, `CURVE` in `tools/gen.mjs`: a value at the first and the last place of every
-chapter, a straight line between (the first chapter's first eight places are easier still and keep their levels). A level may be `TOLERANCE` off its
+chapter, a straight line between (the first chapter's first eight places are easier still). A level may be `TOLERANCE` off its
 place. Every `REST_EVERY`-th place is a breather, lower than the line. A chapter starts easier than the one before ends,
 but harder than that one began. The hand-made levels with a hint, and the first one of every chapter, come first (they
 bring a thing in; nothing of it is seen before). A chapter's new thing works in the wins of at least `ownLevels` of its
@@ -116,6 +116,14 @@ levels, most of the ones right after the introduction (`OPENING`). Two levels wi
 not stand close together (`SAME_GAP`, `SAME_MOST`; the first chapter has too few different ones to hold this
 everywhere), the same moves are not asked more than `KINDS_MOST` times in a chapter, and two levels in a row do not play
 the same trick (`tricks()`). Designed levels go first into the places (`DESIGNED_LEAST`).
+
+**No two levels look alike.** `lookOf()` is the mean distance between the things of two levels, as they are or one of them
+mirrored; in the whole game no pair is nearer than `LOOK_LEAST`. The chapters are set one after another, and a level that looks like one
+already placed is left out for another; this rule is never loosened. If a place is left with a loosened rule, the end of the
+chapter is filled again by trying the candidates in turn (`refill()`). **Nothing is there for nothing** either: a level is not
+taken when it is the same without one of its vines, bubbles, buds, mushrooms or burrows (`pointless()`): the apple hangs as it did and the
+rest of the way still brings three stars. Only a blower may be there to mislead. The first eight places are eight different ideas of one
+move each: the introduction and the levels with `first` (the place, from 1) in `tools/designed.json`.
 
 **The sixth chapter** has no new thing, so no `bypass`; its own vice is `mixed`: things of at least two of the chapters 2 to
 5 (blower, mushroom, burrow, weathercock) have to work on a level's way, in a breather too. It chooses last, from its own
@@ -182,6 +190,8 @@ git commit -am "release: X.Y.Z" && git tag vX.Y.Z && git push origin main vX.Y.Z
 ```
 
 The tag builds `ghcr.io/zxibizz/snip-game:X.Y.Z` (GitHub Actions, after the tests).
+
+Do not wait for Flux: get the k8s access together with the GitHub one before the tag, and when the image is built reconcile by the skill `flux-changes` (section on releasing an app).
 
 ## game-kit
 

@@ -124,10 +124,11 @@ test('rules: the curve of the sixth chapter is stretched over its length', () =>
 });
 
 test('rules: the sixth chapter is as long as there are levels for it, or is not there', () => {
+  const y = (k) => 1 + 4.5 * (k % 4);   // no two of them look alike (LOOK_LEAST)
   const things = ['puff', 'bounce', 'burrow', 'flip'], entries = (n) => Array.from({ length: n }, (_, i) => {
     const k = i % 12, a = things[k % 4], b = things[(k % 4 + 1 + (k >> 2)) % 4], score = Math.round(300 + (270 * i) / (n - 1)) / 100;
     return { designed: true, moved: true, home: 4, c: SIXTH, key: String(i), idea: '', kinds: ['hang'], way: [[0, 'r0']],
-      level: { apple: [5, 5], goal: [5, 14], ropes: [[5, 3]], stars: [], n: i }, m: { ...lastNumbers(good), score, kinds: `cut ${a} ${b}${i % 3 ? ' cut' : ''}${i % 5 ? ' pop' : ''}` } };
+      level: { apple: [5, y(i)], goal: [5, y(i >> 2)], ropes: [[5, y(i >> 4)]], stars: [], n: i }, m: { ...lastNumbers(good), score, kinds: `cut ${a} ${b}${i % 3 ? ' cut' : ''}${i % 5 ? ' pop' : ''}` } };
   });
   assert.deepEqual(arrangeLast(entries(5)).placed, []);
   const { placed } = arrangeLast(entries(40));

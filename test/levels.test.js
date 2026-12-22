@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { LEVELS, WAYS, HAND, CHAPTER, NEED } from '../public/levels.js';
 import { LAST_LEAST } from '../public/hand.js';
-import { THRESHOLDS, CURVE, TOLERANCE, target, breather, vices, sameOf, SAME_GAP, SAME_MOST, KINDS_MOST, OPENING, DESIGNED_LEAST, startOf, tricks, crowd, misfit, misway, readDesigned } from '../tools/gen.mjs';
+import { THRESHOLDS, CURVE, TOLERANCE, target, breather, vices, sameOf, SAME_GAP, SAME_MOST, KINDS_MOST, OPENING, DESIGNED_LEAST, startOf, tricks, crowd, misfit, misway, readDesigned, lookOf, LOOK_LEAST, pointless } from '../tools/gen.mjs';
 import { GEN } from '../public/levels-gen.js';
 import { measureAll, fingerprint, levels as levelsOf, hash, MEASURES, REMEASURE } from '../tools/measure.mjs';
 
@@ -77,6 +77,17 @@ test('the game: a save of 0.4.0 (120 levels) keeps its stars at its levels, the 
 
 test('levels: nothing lies on anything at the start', () => {
   none(LEVELS.flatMap((level, i) => { const bad = crowd(level); return bad.length ? [`level ${i + 1}: ${bad.join(', ')}`] : []; }), 'levels with things on top of each other (crowd in tools/gen.mjs)');
+});
+
+test('levels: no two levels of the game look alike', () => {
+  const bad = [];
+  LEVELS.forEach((a, i) => LEVELS.slice(i + 1).forEach((b, k) => { const d = lookOf(a, b); if (d < LOOK_LEAST) bad.push(`levels ${i + 1} and ${i + k + 2}: ${d.toFixed(2)}, at least ${LOOK_LEAST}`); }));
+  none(bad, 'levels that look alike, as they are or in a mirror (lookOf, LOOK_LEAST in tools/gen.mjs)');
+});
+
+test('levels: nothing is there for nothing — every vine, bubble, bud, mushroom and burrow changes something', () => {
+  const bad = LEVELS.flatMap((l, i) => pointless(l, WAYS[i]).map((x) => `level ${i + 1}: ${x}`));
+  none(bad, 'things a level is the same without (pointless in tools/gen.mjs)');
 });
 
 test('levels: every level is whole — three stars, everything in the field; a built one and its way hold together', () => {
