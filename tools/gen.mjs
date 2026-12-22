@@ -40,6 +40,11 @@ export const THRESHOLDS = {
   aim: 0.75, aimWin: 0.8, window: (c) => (c === 0 ? 0.26 : 0.24), time: 8, wait: 3, never: 0.3, neverFull: 0.5,
   // a level of `long.depth` moves and more is a longer way to learn: these limits instead of the three above
   long: { depth: 4, time: 11, never: 0.55, neverFull: 0.7 },
+  // The learners tap nearly at random: for a long way their giving up measures the length of the plan, not tedium (which
+  // `aim`, the room, the time and the wait hold). From chapter `from` (from 0) on, a level of `long.depth` moves and more that
+  // has this room and aim may make more of them give up: `never` and `neverFull` up to `give`, from `deeper` moves on up
+  // to `deeperGive`
+  roomy: { from: 4, room: 0.4, aim: 0.9, give: 0.8, deeper: 5, deeperGive: 0.9 },
   // "the plan is in plain sight": the share of wins of the plain player, by the depth the place asks for (not a breather)
   plain: (need) => (need >= 4 ? 0.08 : need >= 3 ? 0.15 : 1),
   // the chapter's new thing: `own` at least this in at least ownLevels of the chapter's levels (chapters 2 to 5)
@@ -68,7 +73,7 @@ export const mixOf = (m) => { const k = String(m.kinds).split(' '); return MIX.f
 // first places) is a breather REST lower, but not under FLOOR (hardly a level of two moves is easier than that by this
 // measure); a level may be TOLERANCE off its place. The lines go through what levels without vices have: 2 moves come at 1.7
 // to 3.8, 3 at 3.5 to 4.4, 4 from about 4.5 on, so the place where LEAST_DEPTH steps up is where such levels are.
-export const CURVE = [[1.9, 3.0], [2.2, 4.0], [2.5, 4.5], [2.7, 5.0], [3.0, 5.4], [4.0, 5.6]];
+export const CURVE = [[1.9, 3.0], [2.2, 4.0], [2.5, 4.6], [2.7, 5.0], [3.0, 5.4], [4.0, 5.6]];
 export const FIRST = { places: 8, from: 0, to: 1.3 };
 export const REST = 1, REST_EVERY = 6, TOLERANCE = 0.4, FLOOR = 1.8;
 export const breather = (c, place, size = CHAPTER) => place % REST_EVERY === REST_EVERY - 1 && place < size - 1 && !(c === 0 && place < FIRST.places);
@@ -125,8 +130,10 @@ export function vices(m, { chapter: c, place = 0, intro = false, size = CHAPTER 
   const L = m.depth >= T.long.depth ? T.long : T;
   if (m.time > L.time) v.push('time');
   if (m.wait > T.wait) v.push('wait');
-  if (m.never > L.never) v.push('never');
-  if (m.neverFull > L.neverFull) v.push('neverFull');
+  const R = T.roomy, roomy = c >= R.from && m.depth >= T.long.depth && m.aim >= R.aim && (m.room === null || m.room >= R.room);
+  const give = roomy ? (m.depth >= R.deeper ? R.deeperGive : R.give) : null;
+  if (m.never > (give ?? L.never)) v.push('never');
+  if (m.neverFull > (give ?? L.neverFull)) v.push('neverFull');
   return v;
 }
 // what a chapter may use besides vines: its own new thing first (it has to be in most of its levels)

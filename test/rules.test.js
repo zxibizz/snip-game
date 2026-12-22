@@ -54,6 +54,24 @@ test('rules: a level of four moves may take longer to learn and to play', () => 
   assert.deepEqual(at({ ...slow, never: 0.56, neverFull: 0.71, time: 11.1 }, 4, 20), ['time', 'never', 'neverFull']);
 });
 
+test('rules: a roomy level of the chapters 5 and 6 may make more learners give up, the deeper the more', () => {
+  const roomy = { ...good, depth: 4, deepest: 4, room: 0.4, aim: 0.9 }, five = { ...roomy, depth: 5, deepest: 5 };
+  const gives = (m, c, share) => at({ ...m, never: share, neverFull: share }, c, 20).filter((v) => v.startsWith('never'));
+  const both = ['never', 'neverFull'];
+  for (const c of [5, 6]) {
+    assert.deepEqual(gives(roomy, c, 0.8), [], `chapter ${c}`);
+    assert.deepEqual(gives(roomy, c, 0.81), both, `chapter ${c}`);
+    assert.deepEqual(gives(five, c, 0.9), [], `chapter ${c}`);
+    assert.deepEqual(gives(five, c, 0.91), both, `chapter ${c}`);
+    assert.deepEqual(gives({ ...five, room: null }, c, 0.9), [], 'no move is tight');
+  }
+  // chapter 4, a tight move, an inexact way, three moves: as before
+  assert.deepEqual(gives(five, 4, 0.71), both);
+  assert.deepEqual(gives({ ...five, room: 0.39 }, 5, 0.71), both);
+  assert.deepEqual(gives({ ...five, aim: 0.89 }, 5, 0.71), both);
+  assert.deepEqual(gives({ ...roomy, depth: 3, deepest: 3 }, 5, 0.51).filter((v) => v === 'neverFull'), ['neverFull']);
+});
+
 test('rules: the depth of the places grows through a chapter, a breather asks one less but not under two', () => {
   LEAST_DEPTH.forEach((steps, c) => {
     assert.equal(steps[0][0], 1);

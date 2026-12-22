@@ -103,7 +103,9 @@ thing once at most, when the apple comes to it: high means the plan is in plain 
 moves than `LEAST_DEPTH` asks for at the place, or the search did not find out), `bypass` (chapters 2 to 5: it can be won
 without the new thing), `plain` (where three moves or more are asked for, the plain player wins too often). The
 introductions are free of them, the breathers of the last two. Levels of four moves and more have wider limits for `never`,
-`neverFull` and `time` (`THRESHOLDS.long`).
+`neverFull` and `time` (`THRESHOLDS.long`). In the chapters 5 and 6 such a level with room in every move and an exact way
+(`room` 0.4 and `aim` 0.9 or more) may lose still more learners: `never` and `neverFull` up to 0.8, with five moves up to 0.9
+(`THRESHOLDS.roomy`); their giving up measures there how long the plan is, not how tedious the level is.
 
 **The order.** `score` follows a curve, `CURVE` in `tools/gen.mjs`: a value at the first and the last place of every
 chapter, a straight line between (the first chapter's first eight places are easier still and keep their levels). A level may be `TOLERANCE` off its
