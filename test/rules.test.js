@@ -44,7 +44,7 @@ test('rules: plain — three moves in plain sight', () => {
   assert.ok(!at(plain, 4, 12).includes('plain'), 'not a breather');
   assert.ok(!at(plain, 4, 10, true).includes('plain'), 'an introduction is free');
   assert.deepEqual([0.15, 0.16].map((p) => at({ ...good, plain: p }, 5, 11).length), [0, 1]);
-  assert.deepEqual([0.08, 0.09].map((p) => at({ ...good, plain: p }, 5, 13).length), [0, 1]);
+  assert.deepEqual([0.08, 0.09].map((p) => at({ ...good, plain: p }, 5, 15).length), [0, 1]);
 });
 
 test('rules: a level of four moves may take longer to learn and to play', () => {

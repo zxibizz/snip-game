@@ -58,7 +58,7 @@ export const LEAST_DEPTH = [
   [[1, 2], [19, 3]],
   [[1, 2], [11, 3], [24, 4]],
   [[1, 2], [9, 3], [20, 4]],
-  [[1, 2], [5, 3], [13, 4], [24, 5]],   // 24: 4 when there is no level of 5 moves
+  [[1, 2], [5, 3], [15, 4], [24, 5]],   // 24: 4 when there is no level of 5 moves
   [[1, 3], [5, 4]],                     // its last place: LAST_DEPTH, if there is such a level
 ];
 // The sixth chapter, where the things of the others work together: nothing new, no hand-made or built levels, only designed
